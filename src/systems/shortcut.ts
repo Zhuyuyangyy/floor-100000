@@ -1,4 +1,5 @@
 import type { GameState } from '../core/gameTypes';
+import { closedFloorGateForTransition } from '../data/floorGates';
 
 // OVERHAUL Wave C2: the paid shortcut — Centum's signature economy move.
 // Its source (docs/RE_COMPETITIVE.md) prices a 2-4 floor skip as
@@ -29,6 +30,30 @@ export function shortcutPrice(floor: number, floors: number, timesTaken: number,
 // How many floors a shortcut skips: 2-4, seeded.
 export function shortcutSkip(salt: number): number {
   return 2 + (salt % 3);
+}
+
+export interface ShortcutOffer {
+  skip: number;
+  targetFloor: number;
+  price: number;
+}
+
+// The UI and the purchase path must quote the same capped destination. Near
+// the top, fewer floors may remain than the seeded 2–4 floor skip requests.
+export function shortcutOffer(state: GameState, top: number): ShortcutOffer | null {
+  const floor = state.currentFloor;
+  if (!shortcutAvailable(floor, top)) return null;
+  const salt = (state.runSeed ^ (state.day * 7919) ^ (floor * 104729)) >>> 0;
+  const skip = Math.min(shortcutSkip(salt), top - floor);
+  const targetFloor = floor + skip;
+  for (let fromFloor = floor; fromFloor < targetFloor; fromFloor++) {
+    if (closedFloorGateForTransition(state, fromFloor, fromFloor + 1)) return null;
+  }
+  return {
+    skip,
+    targetFloor,
+    price: shortcutPrice(floor, skip, timesTaken(state), salt),
+  };
 }
 
 // Whether the player can afford it right now.

@@ -3689,15 +3689,28 @@ export class GameScene extends Phaser.Scene {
     this.dialogueObjects.push(...buildPanelHeader(this, left, top, panelW, '', UI.good, depth + 5));
     // Create with placeholder content so each text's canvas/frame exists up front
     // (setText on a never-rendered empty text throws in Phaser 4).
+    //
+    // scrollFactor(0) 不是可选项：整个面板（buildPanel / buildPanelHeader /
+    // buildPanelWell 里每个对象）都是钉在屏幕上的，而这两个文本漏了这一步。
+    // 相机有 scrollY=-200 时，世界坐标 y=218 会被相机再推 -200，实际画到
+    // y=18 的头部条外面去——量出来的现象正是「对象 visible=true、坐标正确、
+    // 屏幕上却看不见」。标题漏在列表外还有个后果：closeDialogue() 靠
+    // dialogueObjects 统一隐藏，漏掉的名字会留在屏幕上。
     this.dialogueTitle = this.add
-      .text(left + 10, top + 10, '对话', { fontFamily: FONT_FAMILY, fontSize: `${TYPE.title}px`, color: hex(TEXT.primary) })
+      .text(left + 10, top + 12, '对话', { fontFamily: FONT_FAMILY, fontSize: `${TYPE.caption}px`, color: hex(TEXT.primary) })
       .setOrigin(0, 0.5)
+      .setScrollFactor(0)
       .setDepth(depth + 6);
     this.dialogueSource = this.add
-      .text(left + panelW - 14, top + 10, '基础对白', { fontFamily: FONT_FAMILY, fontSize: '14px', color: hex(PALETTE.clothHigh), align: 'right' })
+      .text(left + panelW - 14, top + 12, '基础对白', { fontFamily: FONT_FAMILY, fontSize: '14px', color: hex(PALETTE.clothHigh), align: 'right' })
       .setOrigin(1, 0.5)
+      .setScrollFactor(0)
       .setDepth(depth + 6);
-    this.dialogueObjects.push(...buildPanelHeader(this, left, top, panelW, '', UI.good, depth + 5));
+    // 这里曾经又调了一次 buildPanelHeader(...)，与上面第 3689 行那份完全相同：
+    // 同一 depth、同一矩形、同一范围。后画的盖住先画的，于是 dialogueTitle 与
+    // dialogueSource（depth+6 但位置在条内）被实测证明整块不可见——截图里
+    // 对话面板顶部只有一条空头部条，NPC 名字和来源标签都不见了。删重复那一份，
+    // 标题用的是上面那份头部条。
 
     // The speech well is as tall as the longest reply can get, and the message
     // is centred in that well (`setOrigin(0.5)` below — unchanged).

@@ -1,0 +1,185 @@
+{
+  "base": "http://127.0.0.1:7860",
+  "seed": 42,
+  "timeline": [
+    {
+      "t": 0.21,
+      "kind": "nav",
+      "text": "打开公开试玩地址"
+    },
+    {
+      "t": 3.06,
+      "kind": "scene",
+      "text": "标题界面：开始新游戏"
+    },
+    {
+      "t": 4.79,
+      "kind": "scene",
+      "text": "选人界面"
+    },
+    {
+      "t": 7.33,
+      "kind": "scene",
+      "text": "第一层开局",
+      "hud": "↑ 上楼 | Z z | Z z | Z z | Z z | Z z | Z z | Z z | Z z | 室友 | Z z | 室友 | Z z | 室友 | Z z | 室友 | Z z | 室友 | Z z | 室友 | Z z | 室友 | Z z | 储物柜 | 床（睡觉） | 工作台 | 第1层 | D1 06:06 | 生命 | 100 | 饥饿 | 65 | 口渴 | 65 | 精力 | 80 | 金币 0 | 分数 8 | 主线：抵达第 100000 层 · 今日目标 搜刮 3 个容器 · 压力 20 | 体温值 100 暖和 · 宿舍 · 有热源 | A/D 或 ←/→ 移动 · E 交互 · I 背包 · C 制作 · M 地图 · Q 切换武器外观（仅视觉） · ESC 菜单"
+    },
+    {
+      "t": 7.83,
+      "kind": "nav",
+      "text": "走到上行楼梯"
+    },
+    {
+      "t": 23.06,
+      "kind": "scene",
+      "text": "抵达第二层"
+    },
+    {
+      "t": 23.62,
+      "kind": "nav",
+      "text": "走到维修材料箱 (x=160)"
+    },
+    {
+      "t": 28.56,
+      "kind": "event",
+      "text": "拿到维修材料：木材×2、胶带×1"
+    },
+    {
+      "t": 29.06,
+      "kind": "nav",
+      "text": "走到阿林 (x=480)"
+    },
+    {
+      "t": 37.59,
+      "kind": "event",
+      "text": "对话打开｜来源=基础对白｜信任=undefined"
+    },
+    {
+      "t": 38.02,
+      "kind": "nav",
+      "text": "等模型生成开场白"
+    },
+    {
+      "t": 39.33,
+      "kind": "event",
+      "text": "阿林开口｜来源=Ollama 本地模型｜「你好，我是alin，负责这层线路。设备先别乱动，我检查一下；如果你手上有维修材料」"
+    },
+    {
+      "t": 44.27,
+      "kind": "nav",
+      "text": "第 1 次赠礼：选择「赠礼」"
+    },
+    {
+      "t": 45.69,
+      "kind": "event",
+      "text": "赠礼面板：赠送 净水×1（持有3） / 赠送 压缩口粮×1（持有2） / 返回 / "
+    },
+    {
+      "t": 50.13,
+      "kind": "event",
+      "text": "赠礼 1/3 生效：净水剩 2｜阿林 [\"clean_waterx1\"]｜信任 49.4｜记忆 1 条"
+    },
+    {
+      "t": 52.95,
+      "kind": "nav",
+      "text": "第 2 次赠礼：选择「赠礼」"
+    },
+    {
+      "t": 58.32,
+      "kind": "event",
+      "text": "赠礼 2/3 生效：净水剩 1｜阿林 [\"clean_waterx2\"]｜信任 63.8｜记忆 2 条"
+    },
+    {
+      "t": 61.05,
+      "kind": "nav",
+      "text": "第 3 次赠礼：选择「赠礼」"
+    },
+    {
+      "t": 66.43,
+      "kind": "event",
+      "text": "赠礼 3/3 生效：净水剩 0｜阿林 [\"clean_waterx3\"]｜信任 78.2｜记忆 3 条"
+    },
+    {
+      "t": 69.06,
+      "kind": "event",
+      "text": "送完三瓶：净水 0 瓶在手｜阿林 [\"clean_waterx3\"]｜信任 (初始)→78.2｜记忆 3 条"
+    },
+    {
+      "t": 69.06,
+      "kind": "nav",
+      "text": "选择「维修门计划」"
+    },
+    {
+      "t": 69.7,
+      "kind": "nav",
+      "text": "维修请求已提交，等模型与规则裁决"
+    },
+    {
+      "t": 73.41,
+      "kind": "event",
+      "text": "维修结果：「现在动手。\n门已打开｜已提交」｜木材剩 0、胶带剩 0"
+    },
+    {
+      "t": 75.15,
+      "kind": "nav",
+      "text": "关闭对话，走向上行楼梯"
+    },
+    {
+      "t": 85.19,
+      "kind": "event",
+      "text": "楼层现在是第 3 层"
+    },
+    {
+      "t": 88.52,
+      "kind": "event",
+      "text": "结算/画面文本："
+    },
+    {
+      "t": 93.89,
+      "kind": "nav",
+      "text": "打开 Judge Mode 证据面板"
+    },
+    {
+      "t": 96.42,
+      "kind": "scene",
+      "text": "Judge Mode：规则裁决与来源留痕"
+    }
+  ],
+  "runs": {
+    "start": {
+      "floor": 1,
+      "day": 1,
+      "clean_water": 3
+    },
+    "repairCache": {
+      "wood": 2,
+      "tape": 1
+    },
+    "gift": {
+      "clean_water_after": 0,
+      "npc_inventory": [
+        "clean_waterx3"
+      ],
+      "trust_after": 78.2,
+      "memory_after": 3,
+      "source": "基础对白",
+      "message": "……"
+    },
+    "repair": {
+      "message": "现在动手。\n门已打开｜已提交",
+      "source": "offline-fallback · 场景规则提案",
+      "wood_after": 0,
+      "tape_after": 0,
+      "flags": {
+        "autonomy:last-round-minute": 420,
+        "story:alin-repair-gate": 1
+      }
+    },
+    "chapter1": {
+      "floor": 3,
+      "texts": ""
+    }
+  },
+  "pageErrors": [],
+  "ok": true,
+  "rawVideo": "artifacts\\demo-video\\run-2026-12-01T07-22-32\\raw.webm"
+}

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>《第100000层：末日宿舍》— 参赛材料</title>
+<style>
+  :root{--ink:#05080b;--panel:#0d1318;--line:#1e2a33;--text:#ece8d8;--dim:#8a867c;--sec:#a8a49a;--green:#a8e0c8;--amber:#f4b66a}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ink);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Microsoft YaHei","PingFang SC",sans-serif;line-height:1.7;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:760px;margin:0 auto;padding:56px 20px 90px}
+  h1{font-size:29px;color:var(--green);font-weight:600;margin:0 0 8px;letter-spacing:.02em}
+  .tagline{color:var(--dim);font-size:14.5px;margin:0 0 40px}
+  .cards{display:grid;gap:14px}
+  a.card{
+    display:block;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--green);
+    border-radius:4px;padding:20px 22px;text-decoration:none;color:inherit;
+    transition:border-color .15s,transform .15s;
+  }
+  a.card:hover{border-left-color:var(--amber);transform:translateX(2px)}
+  .card .k{font-size:12px;color:var(--dim);letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px}
+  .card .t{font-size:18px;font-weight:600;color:var(--text);margin-bottom:6px}
+  .card .d{font-size:13.5px;color:var(--sec);line-height:1.6}
+  .card .u{font-size:12px;color:var(--amber);margin-top:9px;word-break:break-all;font-family:ui-monospace,Menlo,Consolas,monospace}
+  .meta{margin-top:44px;padding-top:22px;border-top:1px solid var(--line);font-size:13px;color:var(--dim)}
+  .meta b{color:var(--sec);font-weight:500}
+  .meta div{margin:5px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>《第100000层：末日宿舍》</h1>
+  <p class="tagline">AI+∞ 开发者创作大赛第三期 · 2D 像素末日生存 · 可玩第 1–5 层</p>
+
+  <div class="cards">
+    <a class="card" href="https://www.modelscope.cn/studios/a1578804454/floor-100000">
+      <div class="k">Play</div>
+      <div class="t">在线试玩（魔搭创空间）</div>
+      <div class="d">公开可访问。浏览器直接玩，无需安装。加载完成后点「开始 AI NPC 试玩」。</div>
+      <div class="u">modelscope.cn/studios/a1578804454/floor-100000</div>
+    </a>
+
+    <a class="card" href="media.html">
+      <div class="k">Watch</div>
+      <div class="t">演示视频（1 分 52 秒）</div>
+      <div class="d">1280×720，中文解说字幕已烧录。真实按键驱动录制，无状态注入。
+        页面另附逐事件时间线、三个可对着视频核对的事实、四条边界。</div>
+      <div class="u">→ /media.html</div>
+    </a>
+
+    <a class="card" href="creator-note.html">
+      <div class="k">Read</div>
+      <div class="t">创作手记（官方六节模板）</div>
+      <div class="d">创意与玩法 / 创作过程 / 工具应用 / 问题与解决 / 经验总结 / 素材来源。
+        每个数字都指向具体文件，可逐条核对。</div>
+      <div class="u">→ /creator-note.html</div>
+    </a>
+  </div>
+
+  <div class="meta">
+    <div><b>作者</b>　朱玉阳（Zhuyuyangyy）</div>
+    <div><b>技术</b>　Phaser 4.2.1 + TypeScript(strict) + Vite</div>
+    <div><b>AI</b>　三层闭环：模型提议 → 规则层唯一否决 → 执行器落库</div>
+    <div><b>模型</b>　Qwen/Qwen3.8-Flash-Next（魔搭 API Inference，Key 只在服务端）</div>
+    <div><b>源码</b>　<a href="https://github.com/Zhuyuyangyy/floor-100000" style="color:#f4b66a;text-decoration:none">github.com/Zhuyuyangyy/floor-100000</a>（MIT）</div>
+  </div>
+</div>
+</body>
+</html>

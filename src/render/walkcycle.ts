@@ -411,6 +411,81 @@ export function searchPose(frame: number): Pose {
   };
 }
 
+// ── die (3 frames) ────────────────────────────────────────────────────────
+// 倒下：站不稳 → 膝先落地 → 整个人伏下去。
+//
+// 这三帧原先是**空的**：`DIE_FRAME_START` 之后没有任何绘制调用，而 die 动画
+// 明确引用 15..17（见 createCharacterAnimations）。所以程序化烘焙的四个住户
+// 一倒地就整个消失——不是"倒下"，是"蒸发"。同样的洞在 pickup（18..19）。
+//
+// 几何上不能靠 lean 硬拽：髋一旦低到某个程度，两条 37px 的腿就必须折起来，
+// 所以每帧都是先定髋高、再用 legTo 把脚放回地上，落地失败直接抛错（宁可
+// 构建期炸，也不要一个脚陷进地板的死人）。
+const DIE_TABLE: ReadonlyArray<{ hipY: number; stance: number; lean: number; headDx: number; swing: number; farSwing: number; neckDx: number }> = [
+  // 1) 膝盖软了：髋落 8px，躯干还在，头开始往前掉
+  { hipY: IDLE_HIP_Y + 8, stance: 7, lean: 10, headDx: 5, swing: 34, farSwing: 20, neckDx: 5 },
+  // 2) 单膝着地：髋落到腿折起来的高度，上半身已经明显前倾
+  { hipY: IDLE_HIP_Y + 20, stance: 10, lean: 20, headDx: 9, swing: 52, farSwing: 38, neckDx: 8 },
+  // 3) 伏地：髋贴到底，头低过肩，手臂摊在身前——这张要停住给结算卡
+  { hipY: IDLE_HIP_Y + 30, stance: 12, lean: 30, headDx: 12, swing: 74, farSwing: 62, neckDx: 11 },
+];
+
+export function diePose(frame: number): Pose {
+  const f = ((frame % DIE_FRAMES) + DIE_FRAMES) % DIE_FRAMES;
+  const t = DIE_TABLE[f];
+  const hip: Point = { x: HIP_X, y: t.hipY };
+  // 脚仍踩在地面线上：倒地过程中人是跪下去，不是脚跟着沉进地板。
+  const { a, b } = plantedLegs(hip, t.stance);
+  const shoulder: Point = { x: HIP_X, y: hip.y - 26 };
+  return {
+    hip,
+    shoulder,
+    head: { x: HIP_X + t.headDx, y: shoulder.y - HEAD_R - 1 },
+    a,
+    b,
+    near: 'a',
+    armSwing: t.swing,
+    farSwing: t.farSwing,
+    neckDx: t.neckDx,
+    hipY: hip.y,
+    lean: t.lean,
+  };
+}
+
+// ── pickup (2 frames) ─────────────────────────────────────────────────────
+// 俯身捡东西：第一帧探手下去，第二帧抓到并起身。
+//
+// 前两版都不对，原因值得记下来：只压短躯干（torso 17→11）不会读成"弯腰"，
+// 它读成"这个人变矮了"——因为头永远长在肩口正上方，肩低了头也低，轮廓还是
+// 一根直棍。弯腰的轮廓特征是**头明显跑到髋的前方、并且低于肩**，所以真正
+// 起作用的是 headDx / neckDx（往前送 12px）和 lean，不是 torso 压多短。
+// torso 留在 15/16（接近 search 的 16/15），靠头前探和手够地来说话。
+const PICKUP_TABLE: ReadonlyArray<{ torso: number; headDx: number; swing: number; farSwing: number; neckDx: number; lean: number }> = [
+  { torso: 15, headDx: 13, swing: 88, farSwing: 72, neckDx: 13, lean: 9 },
+  { torso: 16, headDx: 9, swing: 72, farSwing: 58, neckDx: 10, lean: 7 },
+];
+
+export function pickupPose(frame: number): Pose {
+  const f = ((frame % PICKUP_FRAMES) + PICKUP_FRAMES) % PICKUP_FRAMES;
+  const t = PICKUP_TABLE[f];
+  const hip: Point = { x: HIP_X, y: IDLE_HIP_Y };
+  const { a, b } = plantedLegs(hip, IDLE_STANCE);
+  const shoulder: Point = { x: HIP_X, y: hip.y - t.torso };
+  return {
+    hip,
+    shoulder,
+    head: { x: HIP_X + t.headDx, y: shoulder.y - HEAD_R - 1 },
+    a,
+    b,
+    near: 'a',
+    armSwing: t.swing,
+    farSwing: t.farSwing,
+    neckDx: t.neckDx,
+    hipY: hip.y,
+    lean: t.lean,
+  };
+}
+
 // ── palette ───────────────────────────────────────────────────────────────
 // The project palette from 05_ART_GUIDE.md §2, as the build-characters.mjs set
 // already laid it out. One triplet of clothing colours per character so the four
@@ -488,6 +563,78 @@ export const XIAOZHOU_COLORS: CharacterColors = {
   clothDark: rgb(PALETTE.light),
   clothLight: rgb(PALETTE.lightHot),
   hair: rgb(PALETTE.shadow),
+};
+
+// ── the tower's other residents ─────────────────────────────────────────────
+//
+// The building is supposed to read as a place people still live in, not as a
+// corridor with two shopkeepers in it. These four are neighbours on the upper
+// floors; they talk, they trade, and they are the reason a floor looks occupied.
+//
+// They are baked procedurally from these palettes rather than shipped as
+// portraits, which is exactly what CharacterColors.bulk was built for: four
+// survivors on one skeleton with only a palette swap read as recolours, but a
+// heavier build and a slighter one do not. That is also why they need no new art
+// — the art pack only ever had one survivor's action frames to slice.
+//
+// Value separation is the rule that matters here (2D-art guide §3): every
+// resident's clothing sits on a ramp step that neither the stone wall (base
+// 0x2c3f4e / light 0x47657a) nor the player's teal jacket occupies, so a figure
+// standing in front of the wall still has an edge.
+
+// 老陈：楼里的门房，年纪最大。他的辨识度不靠颜色（灰蓝工装在冷色墙前本来
+// 就弱），而靠「瘦削佝偻 + 一头白发」：他是全场最窄的剪影，站在年轻人旁边
+// 立刻显出岁数。
+//
+// bulk 是这套骨架里唯一的体型变量，而一层站四个人只有四个可用档位。实测
+// 第 2 层四人的最优分配就是这里：老陈 0.6 / 小周 0.82 / 大刘 1.05 / 阿林 1.3，
+// 两两剪影最大重叠 0.925（此前把老陈和大刘都设成「壮」，撞到 0.975-0.99，
+// 一眼看过去就是同一个人换了件衣服）。
+export const LAOCHEN_COLORS: CharacterColors = {
+  ...PLAYER_COLORS,
+  bulk: 0.6,
+  cloth: rgb(PALETTE.stone),
+  clothDark: rgb(PALETTE.shadow),
+  clothLight: rgb(PALETTE.stoneLight),
+  trouser: rgb(PALETTE.ink),
+  skin: rgb(PALETTE.skin),
+  skinDark: rgb(PALETTE.skinDeep),
+  hair: rgb(PALETTE.dust),
+};
+
+// 阿珍：食堂的厨娘，围裙是暖色——这片冷色楼里唯一的暖块，所以一眼能找到。
+export const AZHEN_COLORS: CharacterColors = {
+  ...PLAYER_COLORS,
+  bulk: 1.12,
+  cloth: rgb(PALETTE.lightDeep),
+  clothDark: rgb(PALETTE.shadow),
+  clothLight: rgb(PALETTE.light),
+  trouser: rgb(PALETTE.stone),
+  hair: rgb(PALETTE.shadow),
+};
+
+// 大刘：搬货的，穿褪成灰白的旧布。bulk 1.05 落在阿林（1.3）和小周（0.82）
+// 之间，配合最亮的衣服——他是这层唯一穿浅色的人，所以最先被看见。
+export const DALIU_COLORS: CharacterColors = {
+  ...PLAYER_COLORS,
+  bulk: 1.05,
+  cloth: rgb(PALETTE.dust),
+  clothDark: rgb(PALETTE.stone),
+  clothLight: rgb(0xc7cdd3),
+  trouser: rgb(PALETTE.stone),
+  skin: rgb(PALETTE.skinDeep),
+  hair: rgb(PALETTE.ink),
+};
+
+// 小满：半大孩子，最瘦最矮的一个。深色衣服，站在成人旁边立刻显出年龄差。
+export const XIAOMAN_COLORS: CharacterColors = {
+  ...PLAYER_COLORS,
+  bulk: 0.7,
+  cloth: rgb(PALETTE.cloth),
+  clothDark: rgb(PALETTE.clothDeep),
+  clothLight: rgb(PALETTE.clothLight),
+  trouser: rgb(PALETTE.shadow),
+  hair: rgb(PALETTE.ink),
 };
 
 // The night threat is not a person, so it gets no skin: the husk palette is dark
@@ -967,7 +1114,18 @@ export function pickupAnimKey(who: CharacterKey): string {
   return `pickup-${who}`;
 }
 
-export const WALK_CHARACTERS: readonly CharacterKey[] = ['player', 'npc_alin', 'npc_xiaozhou', 'wanderer'];
+export const WALK_CHARACTERS: readonly CharacterKey[] = [
+  'player',
+  'npc_alin',
+  'npc_xiaozhou',
+  'wanderer',
+  // 楼上住户。没有对应 PNG，走 ProceduralColors 烘焙成走图——见上方
+  // LAOCHEN_COLORS 段的说明。
+  'npc_laochen',
+  'npc_azhen',
+  'npc_daliu',
+  'npc_xiaoman',
+];
 
 // Frames per second for the walk playback. The scene scales timeScale by the
 // player's actual speed, so this is the rate at top speed — 4Hz matches the
@@ -1015,6 +1173,14 @@ export function bakeWalkSheets(scene: Phaser.Scene): void {
     for (let f = 0; f < SEARCH_FRAMES; f++) {
       drawPose(sheet, searchPose(f), col, (SEARCH_FRAME_START + f) * FRAME_W);
     }
+    // W6 的 die(3) 与 pickup(2) 必须画，否则 15..19 这几列是空 alpha：
+    // createCharacterAnimations 已经把它们登记成动画，播到就是不存在的帧。
+    for (let f = 0; f < DIE_FRAMES; f++) {
+      drawPose(sheet, diePose(f), col, (DIE_FRAME_START + f) * FRAME_W);
+    }
+    for (let f = 0; f < PICKUP_FRAMES; f++) {
+      drawPose(sheet, pickupPose(f), col, (PICKUP_FRAME_START + f) * FRAME_W);
+    }
 
     const tex = scene.textures.createCanvas(key, sheet.w, sheet.h);
     if (!tex) continue;
@@ -1027,12 +1193,23 @@ export function bakeWalkSheets(scene: Phaser.Scene): void {
   }
 }
 
-const COLORS: Record<CharacterKey, CharacterColors> = {
+// The palette each character is baked with. Exported because it stopped being a
+// private detail the moment residents without painted sheets were added: the
+// roster test needs it to prove two residents on one floor do not share a
+// silhouette, and tools/bake-walk.ts uses the same table to render review frames
+// (it used to keep its own copy, which silently went stale).
+export const CHARACTER_PALETTES: Record<CharacterKey, CharacterColors> = {
   player: PLAYER_COLORS,
   npc_alin: ALIN_COLORS,
   npc_xiaozhou: XIAOZHOU_COLORS,
   wanderer: WANDERER_COLORS,
+  npc_laochen: LAOCHEN_COLORS,
+  npc_azhen: AZHEN_COLORS,
+  npc_daliu: DALIU_COLORS,
+  npc_xiaoman: XIAOMAN_COLORS,
 };
+
+const COLORS = CHARACTER_PALETTES;
 
 // Registers the walk, idle and the W5 one-shot animations once. Guarded because
 // a scene restart re-runs create() while the global animation manager keeps

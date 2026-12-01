@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { FONT_FAMILY } from '../render/uiKit';
 import { DESIGN_HEIGHT, DESIGN_WIDTH } from '../core/design';
 import { getGame } from '../core/session';
 import { ENTRY_X } from '../core/constants';
@@ -148,8 +149,8 @@ export class TowerOverviewScene extends Phaser.Scene {
   private dragging = false;
   private dragMoved = false;
   private dragStart = { x: 0, y: 0 };
-  // Sector under the pointer on the overview, or null. 3px rows are too small to
-  // aim at reliably, so the readout names the target before the click commits.
+  // Sector under the pointer on the overview, or null. 6px rows are still small
+  // to aim at reliably, so the readout names the target before the click commits.
   private hoverSector: number | null = null;
 
   // Per-frame input guard (GHI-03 m9): Phaser can deliver one keydown several
@@ -236,32 +237,32 @@ export class TowerOverviewScene extends Phaser.Scene {
   // scrollFactor(0), so the world zoom never scales or moves it.
   private buildHud(): void {
     this.hudText = this.add
-      .text(12, 8, '', { fontFamily: 'monospace', fontSize: `${TYPE_TITLE}px`, color: hex(PALETTE.lightHigh), backgroundColor: '#0b0f12cc', padding: { x: 6, y: 3 } })
+      .text(12, 8, '', { fontFamily: FONT_FAMILY, fontSize: `${TYPE_TITLE}px`, color: hex(PALETTE.lightHigh), backgroundColor: '#0b0f12cc', padding: { x: 6, y: 3 } })
       .setScrollFactor(0)
       .setDepth(100);
     this.stateText = this.add
-      .text(12, 26, '', { fontFamily: 'monospace', fontSize: `${TYPE_AUX}px`, color: hex(TEXT.highlight), backgroundColor: '#0b0f12cc', padding: { x: 6, y: 2 } })
+      .text(12, 26, '', { fontFamily: FONT_FAMILY, fontSize: `${TYPE_AUX}px`, color: hex(TEXT.highlight), backgroundColor: '#0b0f12cc', padding: { x: 6, y: 2 } })
       .setScrollFactor(0)
       .setDepth(100);
     this.infoText = this.add
-      .text(DESIGN_WIDTH - 12, 12, '', { fontFamily: 'monospace', fontSize: `${TYPE_AUX}px`, color: hex(TEXT.highlight), backgroundColor: '#0b0f12cc', padding: { x: 6, y: 4 }, align: 'right' })
+      .text(DESIGN_WIDTH - 12, 12, '', { fontFamily: FONT_FAMILY, fontSize: `${TYPE_AUX}px`, color: hex(TEXT.highlight), backgroundColor: '#0b0f12cc', padding: { x: 6, y: 4 }, align: 'right' })
       .setOrigin(1, 0)
       .setScrollFactor(0)
       .setDepth(100);
     this.hintText = this.add
-      .text(12, DESIGN_HEIGHT - 22, '', { fontFamily: 'monospace', fontSize: `${TYPE_BODY}px`, color: hex(TEXT.highlight), backgroundColor: '#0b0f12cc', padding: { x: 6, y: 3 } })
+      .text(12, DESIGN_HEIGHT - 22, '', { fontFamily: FONT_FAMILY, fontSize: `${TYPE_BODY}px`, color: hex(TEXT.highlight), backgroundColor: '#0b0f12cc', padding: { x: 6, y: 3 } })
       .setScrollFactor(0)
       .setDepth(100);
     // Colour legend for the sector grid. The map's whole language is colour, so
     // the four states have to be spelled out rather than guessed at.
     this.legendGfx = this.add.graphics().setScrollFactor(0).setDepth(102);
     this.legendText = this.add
-      .text(DESIGN_WIDTH - 12, DESIGN_HEIGHT - 22, '', { fontFamily: 'monospace', fontSize: `${TYPE_AUX}px`, color: hex(TEXT.highlight) })
+      .text(DESIGN_WIDTH - 12, DESIGN_HEIGHT - 22, '', { fontFamily: FONT_FAMILY, fontSize: `${TYPE_AUX}px`, color: hex(TEXT.highlight) })
       .setOrigin(1, 0)
       .setScrollFactor(0)
       .setDepth(102);
     this.messageText = this.add
-      .text(DESIGN_WIDTH / 2, DESIGN_HEIGHT - 22, '', { fontFamily: 'monospace', fontSize: `${TYPE_BODY}px`, color: hex(TEXT.warn), backgroundColor: '#0b0f12cc', padding: { x: 8, y: 4 } })
+      .text(DESIGN_WIDTH / 2, DESIGN_HEIGHT - 22, '', { fontFamily: FONT_FAMILY, fontSize: `${TYPE_BODY}px`, color: hex(TEXT.warn), backgroundColor: '#0b0f12cc', padding: { x: 8, y: 4 } })
       .setOrigin(0.5, 0)
       .setScrollFactor(0)
       .setDepth(101)
@@ -271,7 +272,7 @@ export class TowerOverviewScene extends Phaser.Scene {
     // this band is free at every level — unlike the bottom one, which the control
     // hint and the legend already share.
     this.tierText = this.add
-      .text(DESIGN_WIDTH / 2, 12, '', { fontFamily: 'monospace', fontSize: `${TYPE_AUX}px`, color: hex(TEXT.highlight), backgroundColor: '#0b0f12cc', padding: { x: 6, y: 3 } })
+      .text(DESIGN_WIDTH / 2, 12, '', { fontFamily: FONT_FAMILY, fontSize: `${TYPE_AUX}px`, color: hex(TEXT.highlight), backgroundColor: '#0b0f12cc', padding: { x: 6, y: 3 } })
       .setOrigin(0.5, 0)
       .setScrollFactor(0)
       .setDepth(100)
@@ -286,18 +287,18 @@ export class TowerOverviewScene extends Phaser.Scene {
     for (let s = 0; s < SECTOR_COUNT; s += 10) {
       this.sectorLabels.push(
         this.add
-          .text(0, 0, String(s * SECTOR_SIZE + 1), { fontFamily: 'monospace', fontSize: `${TYPE_AUX}px`, color: hex(TEXT.highlight), backgroundColor: '#0b0f12cc', padding: { x: 2, y: 1 } })
+          .text(0, 0, String(s * SECTOR_SIZE + 1), { fontFamily: FONT_FAMILY, fontSize: `${TYPE_AUX}px`, color: hex(TEXT.highlight), backgroundColor: '#0b0f12cc', padding: { x: 2, y: 1 } })
           .setOrigin(1, 0)
           .setDepth(5),
       );
     }
     this.endpointLabels = [
       this.add
-        .text(0, 0, '起点 第1层', { fontFamily: 'monospace', fontSize: `${TYPE_AUX}px`, color: hex(PALETTE.clothHigh), backgroundColor: '#0b0f12cc', padding: { x: 2, y: 1 } })
+        .text(0, 0, '起点 第1层', { fontFamily: FONT_FAMILY, fontSize: `${TYPE_AUX}px`, color: hex(PALETTE.clothHigh), backgroundColor: '#0b0f12cc', padding: { x: 2, y: 1 } })
         .setOrigin(0, 0)
         .setDepth(5),
       this.add
-        .text(0, 0, '终点 第100000层', { fontFamily: 'monospace', fontSize: `${TYPE_AUX}px`, color: '#d8a8e8', backgroundColor: '#0b0f12cc', padding: { x: 2, y: 1 } })
+        .text(0, 0, '终点 第100000层', { fontFamily: FONT_FAMILY, fontSize: `${TYPE_AUX}px`, color: '#d8a8e8', backgroundColor: '#0b0f12cc', padding: { x: 2, y: 1 } })
         .setOrigin(0, 0)
         .setDepth(5),
     ];
@@ -313,14 +314,14 @@ export class TowerOverviewScene extends Phaser.Scene {
 
     this.detailObjects.push(...buildPanel(this, cx, cy, w, h, 'yellow', PANEL_DEPTH.tower.detail));
     this.detailTitle = this.add
-      .text(cx, top + 22, '', { fontFamily: 'monospace', fontSize: `${TYPE_TITLE}px`, color: hex(PALETTE.lightHigh) })
+      .text(cx, top + 22, '', { fontFamily: FONT_FAMILY, fontSize: `${TYPE_TITLE}px`, color: hex(PALETTE.lightHigh) })
       .setOrigin(0.5);
     this.detailRows = [];
     for (let i = 0; i < 5; i++) {
-      this.detailRows.push(this.add.text(left + 26, top + 54 + i * 20, '', { fontFamily: 'monospace', fontSize: `${TYPE_BODY}px`, color: hex(TEXT.primary) }));
+      this.detailRows.push(this.add.text(left + 26, top + 54 + i * 20, '', { fontFamily: FONT_FAMILY, fontSize: `${TYPE_BODY}px`, color: hex(TEXT.primary) }));
     }
     this.detailAction = this.add
-      .text(cx, top + h - 20, '', { fontFamily: 'monospace', fontSize: `${TYPE_BODY}px`, color: hex(PALETTE.clothHigh) })
+      .text(cx, top + h - 20, '', { fontFamily: FONT_FAMILY, fontSize: `${TYPE_BODY}px`, color: hex(PALETTE.clothHigh) })
       .setOrigin(0.5);
     this.detailObjects.push(this.detailTitle, ...this.detailRows, this.detailAction);
     applyPanelDepth(this.detailObjects, PANEL_DEPTH.tower.detail);
@@ -368,16 +369,16 @@ export class TowerOverviewScene extends Phaser.Scene {
       const summary = describeSector(s);
       const visited = this.isSectorVisited(s);
       g.fillStyle(tierColor(summary.tiers[0].tier), 1);
-      // 2px of fill with a 1px gap keeps 100 rows countable as a striped tower
+      // 5px of fill with a 1px gap keeps 100 rows countable as a striped tower
       // instead of one solid block where adjacent sectors share a tier.
       g.fillRect(STRIP_X, y, STRIP_W, OVERVIEW_ROW_H - 1);
-      // A lit top edge on every row: at 3px a row there is no room for shading,
-      // but one lighter pixel on top turns a flat stripe into a ledge, and it is
-      // what stops the overview reading as a bar chart.
+      // A lit top edge on every row: at 6px a row there is still no room for
+      // shading, but one lighter pixel on top turns a flat stripe into a ledge,
+      // and it is what stops the overview reading as a bar chart.
       g.fillStyle(PALETTE.dust, 0.3);
       g.fillRect(STRIP_X, y, STRIP_W, 1);
       if (visited) {
-        // A full-height explored stripe along the left edge of the strip: at 3px
+        // A full-height explored stripe along the left edge of the strip: at 6px
         // per sector anything narrower is invisible.
         g.fillStyle(COLOR_EXPLORED, 1);
         g.fillRect(STRIP_X, y, 8, OVERVIEW_ROW_H - 1);
@@ -397,7 +398,7 @@ export class TowerOverviewScene extends Phaser.Scene {
     this.cursorGfx.strokeRect(STRIP_X - 3, ky - 1, STRIP_W + 6, OVERVIEW_ROW_H + 2);
 
     // The two ends of the climb. The summit in particular has to be marked: it
-    // is the goal the whole tower is arranged around, and at 3px a row the last
+    // is the goal the whole tower is arranged around, and at 6px a row the last
     // sector is otherwise indistinguishable from the nine below it — it is not
     // even in the every-tenth label set. Drawn after the current-sector marker so
     // they stay visible when the player is standing on one of them.
@@ -418,7 +419,7 @@ export class TowerOverviewScene extends Phaser.Scene {
     this.drawEndpoints();
   }
 
-  // 起点 / 终点 tags in the right margin. At 3px a row neither end can carry its
+  // 起点 / 终点 tags in the right margin. At 6px a row neither end can carry its
   // own text, and the summit is the one thing a player must be able to find
   // without counting rows.
   private drawEndpoints(): void {
@@ -437,7 +438,7 @@ export class TowerOverviewScene extends Phaser.Scene {
     }
   }
 
-  // At 3px per row no row can carry its own label, so every tenth sector is
+  // At 6px per row no row can carry its own label, so every tenth sector is
   // numbered instead. Those anchors are what a player reads the tower by, and
   // they are what makes "all 100 sectors are on screen" verifiable by eye.
   // Positions only — redraw() owns the visibility, because this is not called at
@@ -561,7 +562,7 @@ export class TowerOverviewScene extends Phaser.Scene {
 
     // Bottom-centre readout. In the sector view it is the sector's composition;
     // on the overview it is whatever the pointer is over, which is what makes a
-    // 3px row pickable — you see the sector named before you commit to it.
+    // 6px row pickable — you see the sector named before you commit to it.
     if (level === 'sector' || level === 'floor') {
       this.tierText.setVisible(true);
       const summary = describeSector(this.nav.sector);

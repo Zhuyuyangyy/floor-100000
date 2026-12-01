@@ -1,6 +1,7 @@
 {
   "name": "floor-100000",
   "private": true,
+  "license": "MIT",
   "version": "0.1.0",
   "description": "第100000层：末日宿舍 — 2D 横版像素生存游戏（开发规格基线 v0.1）",
   "type": "module",
@@ -9,9 +10,13 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:ci": "vitest run --reporter=default --reporter=json --outputFile=output/vitest-report.json",
+    "test:collection": "node tools/check-test-collection.mjs",
+    "competition:benchmark": "node tools/competition-replay-benchmark.mjs",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test:e2e": "playwright test",
+    "test:live-proxy": "npm run build && playwright test -c playwright.live.config.ts",
     "electron": "electron .",
     "dist:win": "electron-packager . Floor100000 --platform=win32 --arch=x64 --out=release --overwrite --ignore=/node_modules/",
     "dist:installer": "electron-builder --win nsis"

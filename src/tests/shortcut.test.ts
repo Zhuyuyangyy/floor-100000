@@ -5,11 +5,13 @@ import {
   charge,
   recordShortcut,
   shortcutAvailable,
+  shortcutOffer,
   shortcutPrice,
   shortcutSkip,
   timesTaken,
 } from '../systems/shortcut';
 import { createNewGame } from '../core/gameState';
+import { ALIN_REPAIR_GATE_FLAG } from '../data/floorGates';
 
 // Wave C2: the shortcut's economics, pinned against Centum's formula. The two
 // properties that matter: the price climbs with use, and a failed charge never
@@ -56,6 +58,56 @@ describe('shortcut pricing', () => {
 
   it('gets more expensive with depth', () => {
     expect(shortcutPrice(4, 2, 0, 0)).toBeGreaterThan(shortcutPrice(2, 2, 0, 0));
+  });
+
+  it('quotes the same capped skip and price that can actually be purchased near the top', () => {
+    const state = createNewGame(42);
+    state.currentFloor = 4;
+    const salt = (state.runSeed ^ (state.day * 7919) ^ (state.currentFloor * 104729)) >>> 0;
+    const offer = shortcutOffer(state, 5);
+    expect(offer).toEqual({
+      skip: 1,
+      targetFloor: 5,
+      price: shortcutPrice(4, 1, timesTaken(state), salt),
+    });
+    expect(offer?.price).toBeLessThan(shortcutPrice(4, shortcutSkip(salt), timesTaken(state), salt));
+  });
+
+  it('offers no shortcut at the dorm or on the top floor', () => {
+    const state = createNewGame(42);
+    expect(shortcutOffer(state, 5)).toBeNull();
+    state.currentFloor = 5;
+    expect(shortcutOffer(state, 5)).toBeNull();
+  });
+
+  it('does not quote a shortcut whose upward path crosses the closed repair gate', () => {
+    const state = createNewGame(42);
+    state.currentFloor = 2;
+    state.shortcuts = 0;
+
+    expect(shortcutOffer(state, 4)).toBeNull();
+    expect(state.shortcuts).toBe(0);
+  });
+
+  it('quotes a path through the repair gate after its story flag is open', () => {
+    const state = createNewGame(42);
+    state.currentFloor = 2;
+    state.flags = { [ALIN_REPAIR_GATE_FLAG]: 1 };
+
+    expect(shortcutOffer(state, 4)).toMatchObject({ skip: 2, targetFloor: 4 });
+  });
+
+  it('preserves access for a legacy save that has already visited floor 3', () => {
+    const state = createNewGame(42);
+    state.currentFloor = 2;
+    state.visitedFloors[3] = {
+      openedContainers: [],
+      lootedItems: [],
+      unlockedDoors: [],
+      localEvents: [],
+    };
+
+    expect(shortcutOffer(state, 4)).toMatchObject({ skip: 2, targetFloor: 4 });
   });
 });
 

@@ -5,6 +5,7 @@ import { bakedTextures } from './bakeProbe';
 import { ART_BANNER_LOSE_KEY, ART_BANNER_WIN_KEY, ART_SLOT_KEY, CHARACTER_KEYS, ENV_FILES, ITEM_ICON_FILES } from '../render/artpack';
 import { FURNITURE_KEYS } from '../render/furniture';
 import { WALK_CHARACTERS, walkSheetKey } from '../render/walkcycle';
+import { WEAPON_KEY, WEAPON_TEXTURE_KEYS, WEAPON_VISUALS } from '../render/weapon';
 
 // Phaser answers a texture key it does not have with __MISSING — a green
 // placeholder box — and says nothing. That is how a renamed furniture key turned
@@ -28,6 +29,7 @@ const SELF_BAKED_KEYS = ['title-tower'];
 // ── the keys BootScene loads ───────────────────────────────────────────────
 function loadedKeys(): string[] {
   return [
+    ...WEAPON_VISUALS.filter((weapon) => weapon.imagePath !== null).map((weapon) => weapon.textureKey),
     ...Object.keys(ITEM_ICON_FILES),
     ...FURNITURE_KEYS,
     // The four characters are loaded from PNGs drawn by build-characters.mjs.
@@ -64,6 +66,10 @@ const DYNAMIC_KEYS = [
   'npc_xiaozhou',
   'tile_stairs_up',
   'tile_stairs_down',
+  // The crowbar is created with WEAPON_KEY, so its name is not a literal inside
+  // an add.image call and the scan below cannot see it.
+  WEAPON_KEY,
+  ...WEAPON_TEXTURE_KEYS,
   ...Object.keys(ITEM_ICON_FILES),
   ...FURNITURE_KEYS,
   ...WALK_CHARACTERS.map(walkSheetKey),

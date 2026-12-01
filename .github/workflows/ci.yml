@@ -13,9 +13,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Node 必须 >= 22.12：vitest@5.0.5 的 engines 是
+      # "^22.12.0 || ^24.0.0 || >=26.0.0"，在 Node 20 上跑不起来。
+      # 本机是 v22.22.2，单测 1254 全绿；这里写 20 就会整段崩，
+      # 而它被算进合并门，于是每次 push 必红。
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - run: npm ci
       - name: Typecheck

@@ -97,7 +97,9 @@
   <div class="player">
     <video controls preload="metadata" playsinline poster="poster.jpg">
       <source src="https://github.com/Zhuyuyangyy/floor-100000/releases/download/demo-20261201/floor-100000-demo.mp4" type="video/mp4">
-      <track kind="subtitles" src="https://github.com/Zhuyuyangyy/floor-100000/releases/download/demo-20261201/subtitles.srt" srclang="zh" label="中文" default>
+      <!-- 字幕必须同源且为 WebVTT：GitHub Release 的 CDN 不返回
+           Access-Control-Allow-Origin，跨源 <track> 会被浏览器静默丢弃。 -->
+      <track kind="subtitles" src="subtitles.vtt" srclang="zh" label="中文" default>
       你的浏览器不支持 video 标签，可直接
       <a href="https://github.com/Zhuyuyangyy/floor-100000/releases/download/demo-20261201/floor-100000-demo.mp4">下载视频</a>。
     </video>

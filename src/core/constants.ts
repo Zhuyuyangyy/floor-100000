@@ -15,6 +15,15 @@ export const STARTING_FLOOR = GAME_CONFIG.player.startingFloor;
 // The slum range the player starts in (floors 1..5). Floor 100000 is the
 // summit and the long-term goal, never the spawn point.
 export const PLAYABLE_FLOORS_V01: readonly number[] = GAME_CONFIG.world.playableFloorsV01;
+// The floor that ends chapter 1: the Alin repair gate opens between floors 2 and
+// 3, so reaching floor 3 with the gate open means the line is repaired.
+// This is a **chapter milestone**, not the victory condition - that stays
+// "reach floor 100000" (docs/GAME_DESIGN_LOCK.md), and `status` is never set
+// to 'won' by it.
+export const CHAPTER1_CLEAR_FLOOR = 3;
+// The tower's roaming threat is introduced at floor 5; keep all generation
+// paths and the runtime scene guard on the same boundary.
+export const WANDERER_MIN_SPAWN_FLOOR = 5;
 
 // Dev-only: the retired v0.1 dorm scene, kept for testing. Reachable only via
 // the ?devfloor= query parameter, never as a normal spawn point.
@@ -56,6 +65,11 @@ export const PLAYER_SPEED = 130; // px / second
 // Where the player's feet sit. The props are bottom-aligned further back in the
 // band so the player reads as standing in front of them; this is that offset.
 export const PLAYER_FEET_Y = FLOOR_HEIGHT - 40;
+// One shared stair geometry contract. The player feet, visible treads and
+// neighbouring-floor landing all use these values so the character never
+// appears to float above or sink below the drawn flight.
+export const STAIR_START_Y = PLAYER_FEET_Y;
+export const STAIR_RISE = FLOOR_HEIGHT;
 
 // The camera zoom. It is 1, and it must stay 1.
 //

@@ -32,6 +32,7 @@ function validateStack(raw: unknown): string | null {
 
 const VISIT_KEYS: Array<keyof FloorVisit> = ['openedContainers', 'lootedItems', 'unlockedDoors', 'localEvents'];
 const EVENT_TYPES: Array<ActiveEvent['type']> = ['blackout', 'wanderer', 'leak'];
+const EVENT_STATUSES: Array<NonNullable<ActiveEvent['status']>> = ['active', 'attack', 'flee', 'resolved'];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -59,6 +60,9 @@ function validateActiveEvent(value: unknown): string | null {
   }
   if (value.source !== undefined && value.source !== 'night' && value.source !== 'dwell') {
     return 'worldEvents.activeEvent.source 无效';
+  }
+  if (value.status !== undefined && !EVENT_STATUSES.includes(value.status as NonNullable<ActiveEvent['status']>)) {
+    return 'worldEvents.activeEvent.status 无效';
   }
   return null;
 }
@@ -320,16 +324,24 @@ export function deserialize(json: string): SaveResult {
 //
 // The boolean alone was not enough: every call site ignored it, so a rejected
 // write was completely silent and the player lost the run without ever being
-// told (B3-01 D9). The count below is what makes the failure visible — the scene
-// polls it and warns when it grows, which covers every call site at once.
+// told (B3-01 D9). Keep both the total failures and uninterrupted failure
+// episodes: autosave retries frequently, but one outage should produce one HUD
+// warning until a write succeeds and storage recovers.
 let saveFailures = 0;
+let saveFailureEpisodes = 0;
+let saveUnavailable = false;
 
 export function saveToStorage(state: GameState, storage: Storage = localStorage): boolean {
   try {
     storage.setItem(SAVE_KEY, serialize(state));
+    saveUnavailable = false;
     return true;
   } catch {
     saveFailures += 1;
+    if (!saveUnavailable) {
+      saveUnavailable = true;
+      saveFailureEpisodes += 1;
+    }
     return false;
   }
 }
@@ -340,6 +352,13 @@ export function saveToStorage(state: GameState, storage: Storage = localStorage)
 // instead of one per frame.
 export function saveFailureCount(): number {
   return saveFailures;
+}
+
+// Number of distinct periods in which writes became unavailable. This stays
+// flat across repeated quota failures, then advances again after a successful
+// write restores storage.
+export function saveFailureEpisodeCount(): number {
+  return saveFailureEpisodes;
 }
 
 export function loadFromStorage(storage: Storage = localStorage): SaveResult {

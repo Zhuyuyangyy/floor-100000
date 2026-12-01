@@ -112,6 +112,19 @@ export class EndScene extends Phaser.Scene {
         this.add.existing(o as Phaser.GameObjects.GameObject);
       }
     }
+    // 正文遮罩：插图的右侧有一扇很亮的橙色窗户，而三行数值全部右对齐在
+    // left+panelW-22，正压在那扇窗上——实测截图里「1 天」几乎完全融进窗玻璃，
+    // 得分「9」是浅绿字贴在深色栅栏上同样读不出来。标签（TEXT.dim）在左半边
+    // 暗处反而清楚，所以看起来像「只有标签没有数值」。
+    //
+    // 垫一层暗底，保留插图的氛围（楼梯轮廓仍看得见），但不让它跟文字抢对比度。
+    // 内缩 4px 是为了不盖掉插图自带的边框；depth+1 在背景图之上、所有文字之下。
+    if (chapterArt) {
+      this.add
+        .rectangle(cx, top + 24 + (panelH - 28) / 2, panelW - 8, panelH - 28, PALETTE.ink)
+        .setAlpha(0.78)
+        .setDepth(depth + 1);
+    }
     for (const o of buildPanelHeader(this, left, top, panelW, chapter ? '第 1 章' : won ? '这一趟' : '死因', chapter || won ? PALETTE.clothHigh : PALETTE.lightHigh, depth + 5)) {
       this.add.existing(o as Phaser.GameObjects.GameObject);
     }
@@ -145,8 +158,11 @@ export class EndScene extends Phaser.Scene {
       // against SimSun, whose ink box is much shorter than its em; a pixel
       // glyph fills the em, so three rows at 26px read as one smudge.
       const y = top + 76 + i * 40;
+      // 描边是兜底：暗底遮罩已经把对比度拉回来了，但插图的窗户是纯暖色高光，
+      // 万一以后换图或调遮罩 alpha，描边保证文字在任何底图上都读得出来。
+      const stroke = { stroke: hex(PALETTE.ink), strokeThickness: 3 };
       this.add
-        .text(left + 22, y, label, { fontFamily: FONT_FAMILY, fontSize: '22px', color: hex(TEXT.dim) })
+        .text(left + 22, y, label, { fontFamily: FONT_FAMILY, fontSize: '22px', color: hex(TEXT.dim), ...stroke })
         .setOrigin(0, 0.5)
         .setDepth(depth + 7);
       this.add
@@ -154,6 +170,7 @@ export class EndScene extends Phaser.Scene {
           fontFamily: FONT_FAMILY,
           fontSize: '24px',
           color: highlight ? hex(TEXT.highlight) : hex(TEXT.primary),
+          ...stroke,
         })
         .setOrigin(1, 0.5)
         .setDepth(depth + 7);
@@ -161,15 +178,18 @@ export class EndScene extends Phaser.Scene {
         // Was anchored to the same x/y as the value, so '纪录' was painted
         // straight over the score. It belongs to the label column instead.
         this.add
-          .text(left + 100, y, '新纪录', { fontFamily: FONT_FAMILY, fontSize: '20px', color: hex(PALETTE.lightHigh) })
+          .text(left + 100, y, '新纪录', { fontFamily: FONT_FAMILY, fontSize: '20px', color: hex(PALETTE.lightHigh), ...stroke })
           .setOrigin(0, 0.5)
           .setDepth(depth + 8);
       }
     });
 
     if (won || chapter) {
+      // 这行原来是 20px + TEXT.dim，落在插图下缘最杂的那块（栏杆+箱子+阴影），
+      // 实测截图里「第 100000 层」几个字和背景纹理糊在一起。抬到 secondary、
+      // 22px，位置也上移 4px 离开底边。
       this.add
-        .text(cx, top + panelH - 60, '正式胜利条件为抵达第 100000 层', { fontFamily: FONT_FAMILY, fontSize: '20px', color: hex(TEXT.dim) })
+        .text(cx, top + panelH - 64, '正式胜利条件为抵达第 100000 层', { fontFamily: FONT_FAMILY, fontSize: '22px', color: hex(TEXT.secondary) })
         .setOrigin(0.5)
         .setDepth(depth + 7);
     }

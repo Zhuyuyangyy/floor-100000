@@ -709,7 +709,17 @@ const server = createServer(async (req, res) => {
 
     recordSuccess();
     // 只回传文本与来源标签；解析与规则裁决仍在前端（模型只提议，规则才裁决）。
-    sendJson(res, 200, { ok: true, text: result.text, decisionSource: 'model' });
+    //
+    // upstreamModel 是**如实回传实际调用的模型 id**，不是给前端猜的。
+    // 之前前端把 decisionSource==='model' 一律标成「Ollama 本地模型」，
+    // 而线上跑的是魔搭 API Inference 的 Qwen——标签与实际对不上，
+    // 评委对着创作手记一看就是矛盾。标签必须由这一层给事实。
+    sendJson(res, 200, {
+      ok: true,
+      text: result.text,
+      decisionSource: 'model',
+      upstreamModel: CONFIG.model,
+    });
     return;
   }
 

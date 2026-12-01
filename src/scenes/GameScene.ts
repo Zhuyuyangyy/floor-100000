@@ -531,7 +531,7 @@ export class GameScene extends Phaser.Scene {
   // sessionId/revision：AI 异步返回的保鲜键。玩家每次开对话 sessionId+1，
   // 每次操作 revision+1；过期 AI 结果不得覆盖新对话（P1-2）。
   private dialogueSessionSeq = 0;
-  private dialogue: { npc: NpcId; level: 'main' | 'trade' | 'gift'; selected: number; message: string; messageSource: 'script' | 'offline-ai' | 'ollama' | 'fallback' | 'competition-offline'; lineToggle: number; sessionId: number; revision: number } | null = null;
+  private dialogue: { npc: NpcId; level: 'main' | 'trade' | 'gift'; selected: number; message: string; messageSource: 'script' | 'offline-ai' | 'upstream-model' | 'ollama' | 'fallback' | 'competition-offline'; lineToggle: number; sessionId: number; revision: number } | null = null;
   private dialogueGiftPage = 0;
   private dialogueGiftPending = false;
   /** Last deterministic competition result, available to Phaser integration tests. */
@@ -4186,7 +4186,11 @@ export class GameScene extends Phaser.Scene {
         this.dialogue!.message = line;
         this.dialogue!.messageSource = decision.source !== 'brain'
           ? 'fallback'
-          : runtime.brain.id === 'local-persona' ? 'offline-ai' : 'ollama';
+          // local-persona 是本地规则人设，不是模型；其余都是走上游模型
+          // （线上 = 魔搭 API Inference 的 Qwen，本地可选 Ollama）。
+          // 以前这里一律标 'ollama'，线上截图里出现「Ollama 本地模型」，
+          // 与创作手记写的魔搭 API 互相矛盾——标签必须说实际来源。
+          : runtime.brain.id === 'local-persona' ? 'offline-ai' : 'upstream-model';
         this.dialogue!.revision += 1; // AI 换行本身也是一次修订，防止两次返回互相覆盖
         this.refreshDialogue();
       }
@@ -4262,6 +4266,7 @@ export class GameScene extends Phaser.Scene {
     this.dialogueSource.setText({
       script: '基础对白',
       'offline-ai': '本地行为 AI · 规则驱动',
+      'upstream-model': '在线模型 · 魔搭 API Inference',
       ollama: 'Ollama 本地模型',
       fallback: '模型未响应 · 基础对白',
       'competition-offline': 'offline-fallback · 场景规则提案',

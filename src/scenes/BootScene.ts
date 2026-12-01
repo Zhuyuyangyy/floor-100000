@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { generateAllPixelArt } from '../render/pixelArt';
 import { createCharacterAnimations, FRAME_H, FRAME_W, WALK_CHARACTERS, walkSheetKey } from '../render/walkcycle';
 import { createFxAnims, loadFx } from '../render/fx';
+import { loadWeaponArt } from '../render/weapon';
 
 // Drop-in painted art, resolved at BUILD time by Vite's glob so a folder that is
 // empty costs nothing and a missing file can never 404 in the loader.
@@ -21,7 +22,7 @@ const CUSTOM_ENV = import.meta.glob('../assets/env/*.png', {
   query: '?url',
   import: 'default',
 }) as Record<string, string>;
-import { ART_BANNER_LOSE_KEY, ART_BANNER_WIN_KEY, ART_SLOT_KEY, CHARACTER_FILES, ENV_FILES, ENV_FLOOR_KEY, ENV_WALL_KEY, FURNITURE_FILES, ITEM_ICON_FILES, TITLE_BG_KEY } from '../render/artpack';
+import { ART_BANNER_LOSE_KEY, ART_BANNER_WIN_KEY, ART_SLOT_KEY, CHAPTER1_CLEAR_BG_KEY, CHARACTER_FILES, ENV_FILES, ENV_FLOOR_KEY, ENV_WALL_KEY, FLOOR_BACKDROP_FILES, floorBackdropKey, FURNITURE_FILES, ITEM_ICON_FILES, NIGHT_OVERLAY_KEY, TITLE_BG_KEY } from '../render/artpack';
 
 // Bakes all procedural pixel-art textures, loads the licensed UI pack
 // (GHI-04), then shows the title menu (开始新游戏 / 继续游戏 / 操作说明).
@@ -43,6 +44,7 @@ export class BootScene extends Phaser.Scene {
 
     // pixelfx effect sheets: combat impacts, pickups and the animated lights.
     loadFx(this);
+    loadWeaponArt(this);
 
     // The panel frame is eight pieces rather than a nine-slice texture — see the
     // note in render/panels.ts for why Phaser 4 makes a NineSlice unusable here.
@@ -60,14 +62,25 @@ export class BootScene extends Phaser.Scene {
       this.load.image(key, `assets/artpack/${file}`);
     }
 
-    // The four characters are drawn by tools/build-characters.mjs, not baked here.
+    // The four painted characters are drawn by tools/build-characters.mjs. The
+    // other residents have no file: CHARACTER_FILES leaves them out on purpose
+    // and bakeWalkSheets() builds their sheets from palettes instead.
     for (const [key, file] of Object.entries(CHARACTER_FILES)) {
+      if (!file) continue;
       this.load.image(key, `assets/artpack/${file}`);
     }
 
     // The room's wall and floor: single wide images, not 16x16 tiles.
     for (const [key, file] of Object.entries(ENV_FILES)) {
       this.load.image(key, `assets/env/${file}`);
+    }
+
+    // Per-floor backdrops. These replace the shared wall+floor pair at runtime;
+    // the shared pair stays loaded because the corridor fallback still uses it
+    // for any floor whose entry is null (i.e. no repaint installed yet).
+    for (const [floor, file] of Object.entries(FLOOR_BACKDROP_FILES)) {
+      if (!file) continue;
+      this.load.image(floorBackdropKey(Number(floor)), `assets/env/${file}`);
     }
 
     // The title screen's painted backdrop. MenuScene falls back to the
@@ -82,6 +95,10 @@ export class BootScene extends Phaser.Scene {
 
     this.load.image(ART_BANNER_WIN_KEY, 'assets/artpack/banner-win.png');
     this.load.image(ART_BANNER_LOSE_KEY, 'assets/artpack/banner-lose.png');
+    // 章末卡背景与夜幕纹理。两者都是可选合成层：缺文件时 Phaser 只记一次
+    // 加载失败，场景侧的 exists() 守卫会退回原程序化画面，不会白屏。
+    this.load.image(CHAPTER1_CLEAR_BG_KEY, 'assets/ui/chapter1_clear_bg.png');
+    this.load.image(NIGHT_OVERLAY_KEY, 'assets/ui/night_overlay.png');
 
     // Painted overrides, if any have been dropped in.
     for (const [path, url] of Object.entries(CUSTOM_CHARACTER_SHEETS)) {

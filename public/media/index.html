@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>《第100000层：末日宿舍》演示视频</title>
+<style>
+  :root {
+    --ink: #05080b;
+    --panel: #0d1318;
+    --line: #1e2a33;
+    --text: #ece8d8;
+    --dim: #8a867c;
+    --secondary: #a8a49a;
+    --green: #a8e0c8;
+    --amber: #f4b66a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--ink);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Microsoft YaHei", "PingFang SC", sans-serif;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 40px 20px 80px; }
+  header { border-bottom: 1px solid var(--line); padding-bottom: 24px; margin-bottom: 32px; }
+  h1 {
+    font-size: 28px; margin: 0 0 10px; letter-spacing: 0.02em;
+    color: var(--green); font-weight: 600;
+  }
+  .sub { color: var(--dim); font-size: 14px; margin: 0; }
+  .sub a { color: var(--amber); text-decoration: none; }
+  .sub a:hover { text-decoration: underline; }
+
+  .player {
+    background: #000; border: 1px solid var(--line); border-radius: 4px;
+    overflow: hidden; margin-bottom: 12px;
+  }
+  video { display: block; width: 100%; height: auto; background: #000; }
+
+  .meta {
+    display: flex; flex-wrap: wrap; gap: 8px 20px;
+    font-size: 13px; color: var(--dim); margin-bottom: 32px;
+  }
+  .meta span { white-space: nowrap; }
+  .meta b { color: var(--secondary); font-weight: 500; }
+
+  h2 {
+    font-size: 17px; margin: 36px 0 14px; color: var(--text);
+    font-weight: 600; letter-spacing: 0.02em;
+  }
+  h2::before { content: "▍"; color: var(--green); margin-right: 6px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--dim); font-weight: 500; font-size: 13px; }
+  td:first-child { color: var(--secondary); white-space: nowrap; width: 96px; }
+  code {
+    background: #141c22; padding: 1px 5px; border-radius: 3px;
+    font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px;
+    color: var(--amber);
+  }
+
+  .note {
+    background: var(--panel); border-left: 3px solid var(--green);
+    padding: 14px 16px; margin: 20px 0; font-size: 14px; color: var(--secondary);
+  }
+  .note b { color: var(--text); }
+  .warn { border-left-color: var(--amber); }
+
+  footer {
+    margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--line);
+    font-size: 13px; color: var(--dim);
+  }
+  @media (max-width: 600px) {
+    .wrap { padding: 24px 14px 60px; }
+    h1 { font-size: 22px; }
+    table { font-size: 13px; }
+    td:first-child { width: 74px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>《第100000层：末日宿舍》演示视频</h1>
+    <p class="sub">
+      试玩：<a href="https://www.modelscope.cn/studios/a1578804454/floor-100000">modelscope.cn/studios/a1578804454/floor-100000</a>
+    </p>
+  </header>
+
+  <div class="player">
+    <video controls preload="metadata" playsinline poster="poster.jpg">
+      <source src="floor-100000-demo.mp4" type="video/mp4">
+      <track kind="subtitles" src="subtitles.srt" srclang="zh" label="中文" default>
+      你的浏览器不支持 video 标签，可直接
+      <a href="floor-100000-demo.mp4">下载视频</a>。
+    </video>
+  </div>
+
+  <div class="meta">
+    <span><b>1280×720</b></span>
+    <span><b>1 分 52 秒</b></span>
+    <span><b>H.264</b></span>
+    <span><b>8.4 MB</b></span>
+    <span>中文解说字幕（已烧录进画面）</span>
+  </div>
+
+  <div class="note">
+    <b>录制方式：真实按键，没有注入状态。</b>
+    全程由 Playwright 按方向键 / E / Enter 驱动，和人在键盘上玩是同一路径：
+    不写存档、不改内存、不调内部函数跳关。
+    脚本 <code>tools/record-demo.mjs</code> 随作品开源，可复现。
+  </div>
+
+  <h2>这段视频在演示什么</h2>
+  <table>
+    <tr><th>时间</th><th>发生的事</th></tr>
+    <tr><td>00:00</td><td>标题界面 → 选人 → 进入第 1 层</td></tr>
+    <tr><td>00:17</td><td>开局出生点：操作图例、可交互点提示</td></tr>
+    <tr><td>00:29</td><td>下到第 2 层，走廊里是通铺与人</td></tr>
+    <tr><td>00:41</td><td>打开维修材料箱，物资进背包</td></tr>
+    <tr><td>00:52</td><td>与维修工阿林对话，<b>模型当次生成台词</b></td></tr>
+    <tr><td>01:04</td><td>连续三次赠礼：信任 35 → 78.2，记忆 0 → 3 条</td></tr>
+    <tr><td>01:22</td><td>模型回应「现在动手」，维修计划提交</td></tr>
+    <tr><td>01:34</td><td>门修好：木材/胶带被真实扣除，线路恢复</td></tr>
+    <tr><td>01:44</td><td>抵达第 3 层，弹「第 1 章完成」结算卡</td></tr>
+    <tr><td>01:50</td><td>裁判模式（Judge Mode）</td></tr>
+  </table>
+
+  <h2>三个可以对着视频核对的事实</h2>
+  <div class="note">
+    <b>1. 台词不是预置文本。</b>
+    阿林在 00:52 之后说的话由 <code>Qwen/Qwen3.8-Flash-Next</code> 当次生成，
+    走的是和线上完全相同的同源代理（<code>server/npc-proxy.mjs</code>），
+    Key 只在服务端。对话面板右上角的来源标签会显示「在线模型」还是
+    「基础对白」——这是区分真实生成与降级的直接依据。
+  </div>
+  <div class="note">
+    <b>2. 模型只能提议，规则层拥有唯一否决权。</b>
+    赠礼加多少信任不是模型说了算：<code>relationshipDelta = weight × 20 × (0.5 + loyalty)</code>，
+    阿林 loyalty 0.7、gift 权重 0.6，所以每次固定 +14.4。
+    视频里从 35 走到 78.2 是三次数值累加的结果，可逐帧核对。
+  </div>
+  <div class="note warn">
+    <b>3. 这是「阶段里程碑」，不是通关。</b>
+    第 1 章完成 = 修好线路抵达第 3 层，<code>status</code> 不会变成 won。
+    正式胜利条件仍是抵达第 100000 层——那是设定，不是当前内容量。
+    当前可玩范围是第 1–5 层。
+  </div>
+
+  <h2>边界（如实写）</h2>
+  <table>
+    <tr><td>可玩范围</td><td>第 1–5 层。第 100000 层是设定目标，不是已实现内容。</td></tr>
+    <tr><td>手机适配</td><td>首层触控有 E2E 覆盖；<b>完整五层旅程的自动化验证使用键盘</b>，不宣称「手机完整通关已验证」。</td></tr>
+    <tr><td>AI 接入范围</td><td>模型当前只放开 <code>dialogue</code> 一类行动；赠礼 / 维修走场景函数。<b>不宣称「生成式模型已驱动全部 NPC 行为」。</b></td></tr>
+    <tr><td>真人试玩</td><td>未组织第三方试玩。视频是作者本人的操作记录，不用它冒充玩家反馈。</td></tr>
+  </table>
+
+  <footer>
+    作者：朱玉阳（Zhuyuyangyy）· 代码以 MIT 开放 ·
+    游戏本体：<a href="https://www.modelscope.cn/studios/a1578804454/floor-100000" style="color:#f4b66a">魔搭创空间</a>
+  </footer>
+
+</div>
+</body>
+</html>

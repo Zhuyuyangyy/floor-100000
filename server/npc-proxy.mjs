@@ -15,7 +15,8 @@
 // 监听 0.0.0.0:7860 是魔搭 Docker 创空间的硬要求。
 
 import { createServer } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -538,6 +539,14 @@ const MIME = {
   '.mp3': 'audio/mpeg',
   '.ogg': 'audio/ogg',
   '.wav': 'audio/wav',
+  // 演示视频挂在 public/media/ 下：缺少这些类型时浏览器拿到
+  // application/octet-stream，会当场变成「下载」而不是播放。
+  // 而且没有 Range 支持就拖不动进度条（iOS Safari 直接不播）。
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.webm': 'video/webm',
+  '.vtt': 'text/vtt; charset=utf-8',
+  '.srt': 'text/plain; charset=utf-8',
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
   '.ttf': 'font/ttf',
@@ -576,17 +585,54 @@ async function serveStatic(req, res) {
     // 不存在的路径回退到 index.html（单页应用常规行为）。
     target = join(DIST_ROOT, 'index.html');
   }
+  let info;
   try {
-    const body = await readFile(target);
-    res.writeHead(200, {
-      'Content-Type': MIME[extname(target).toLowerCase()] ?? 'application/octet-stream',
-      // 构建产物文件名带 hash，可长缓存；index.html 必须不缓存以便发版生效。
-      'Cache-Control': target.endsWith('index.html') ? 'no-cache' : 'public, max-age=31536000, immutable',
-    });
-    res.end(body);
+    info = await stat(target);
   } catch {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('not found');
+    return;
   }
+
+  const ext = extname(target).toLowerCase();
+  const type = MIME[ext] ?? 'application/octet-stream';
+  // 媒体文件长缓存但允许范围请求；index.html 不缓存以便发版立刻生效。
+  const cache = target.endsWith('index.html') ? 'no-cache' : 'public, max-age=31536000, immutable';
+  const headers = { 'Content-Type': type, 'Cache-Control': cache, 'Accept-Ranges': 'bytes' };
+
+  // Range 请求：视频拖动进度条靠它。没有它 iOS Safari 根本不起播，
+  // 桌面 Chrome 能播但拖不动；而且这里必须只读请求的那一段，
+  // 否则每次拖进度都要把 8.8MB 全量读进内存再丢掉。
+  const range = req.headers.range;
+  if (range) {
+    const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    if (m) {
+      const size = info.size;
+      let start = m[1] === '' ? size - Number(m[2]) : Number(m[1]);
+      let end = m[1] === '' || m[2] === '' ? size - 1 : Number(m[2]);
+      if (!Number.isFinite(start) || start < 0) start = 0;
+      if (!Number.isFinite(end) || end >= size) end = size - 1;
+      if (start > end || start >= size) {
+        res.writeHead(416, { ...headers, 'Content-Range': `bytes */${size}` }).end();
+        return;
+      }
+      res.writeHead(206, {
+        ...headers,
+        'Content-Range': `bytes ${start}-${end}/${size}`,
+        'Content-Length': String(end - start + 1),
+      });
+      createReadStream(target, { start, end }).pipe(res);
+      return;
+    }
+  }
+
+  // HEAD 不读体积：健康检查与探测会打很多次，没必要为它读盘。
+  if (req.method === 'HEAD') {
+    res.writeHead(200, { ...headers, 'Content-Length': String(info.size) }).end();
+    return;
+  }
+
+  res.writeHead(200, { ...headers, 'Content-Length': String(info.size) });
+  createReadStream(target).pipe(res);
 }
 
 // ── 请求体读取（带上限，防大包打爆内存）──────────────────────────────────

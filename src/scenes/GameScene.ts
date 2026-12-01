@@ -2,10 +2,11 @@ import Phaser from 'phaser';
 
 import { PALETTE, TEXT, hex } from '../render/palette.ts';
 import { playFx, startFxLoop } from '../render/fx';
-import { DESIGN_HEIGHT, DESIGN_WIDTH } from '../core/design';
+import { DESIGN_HEIGHT, DESIGN_WIDTH, isPortraitViewport, portraitViewportFor } from '../core/design';
 import { getGame, startNewGame } from '../core/session';
 import {
   BED_X,
+  CHAPTER1_CLEAR_FLOOR,
   CRAFT_X,
   DOWN_EXIT_X,
   FLOOR_VIEW_ZOOM,
@@ -20,11 +21,14 @@ import {
   ROOM_COUNT,
   ROOM_WIDTH,
   STARTING_FLOOR,
+  STAIR_RISE,
+  STAIR_START_Y,
   UP_EXIT_X,
   STACK_ABOVE,
   STACK_BELOW,
   WANDERER_DAMAGE,
   WANDERER_HIT_COOLDOWN_MS,
+  WANDERER_MIN_SPAWN_FLOOR,
   WANDERER_SPEED,
 } from '../core/constants';
 import {
@@ -33,16 +37,31 @@ import {
   hasDownExit,
   hasUpExit,
   movePlayerX,
+  stairBendFor,
   stairPosition,
+  stairStyleFor,
   stairTraversalFor,
   stepHorizontalSpeed,
   tryChangeFloor,
 } from '../systems/FloorSystem';
-import { getFloorView, lootContainer, lootGround, recordFloorVisit } from '../systems/LootSystem';
+import {
+  BUNK_DISMANTLE_COST,
+  BUNK_SEARCH_COST,
+  bunkDismantleTool,
+  dismantleBunk,
+  getFloorView,
+  isBunkDismantled,
+  isBunkSearched,
+  lootContainer,
+  lootGround,
+  recordFloorVisit,
+  searchBunk,
+} from '../systems/LootSystem';
+import { clearChapter1 } from '../systems/chapters';
 import { countItem, isBagFull, STAT_LABEL, useConsumable } from '../systems/InventorySystem';
 import { canCraft, craft, hasUpgrade, nightOverlayAlpha, purifyWater } from '../systems/CraftingSystem';
-import { absoluteMinute, advanceTime, ACTION_COSTS, AUTOSAVE_EVERY_GAME_MINUTES, formatClock, isNight, spendTime } from '../systems/SurvivalSystem';
-import { ensureNightEvent } from '../systems/EventSystem';
+import { absoluteMinute, advanceTime, ACTION_COSTS, AUTOSAVE_EVERY_GAME_MINUTES, isNight, spendTime } from '../systems/SurvivalSystem';
+import { ensureNightEvent, eventStatus, setEventStatus } from '../systems/EventSystem';
 import { armNextRoll, dwellRollDue, ensureDwell, isDwellExempt, rollDwellEvent, tickDwell } from '../systems/dwellPressure';
 import { freshWandererAI, stepWandererAI, type WandererAI } from '../systems/wandererAI';
 import { ensureDailyGoal, grantDailyGoalReward, isDailyGoalDone } from '../systems/dailyGoals';
@@ -60,6 +79,7 @@ import { recordDepth, runScore } from '../systems/progress';
 import { CHARACTER_NAMES, applyDepth, loadMeta, saveMeta, unlockFromDepth } from '../systems/metaProgress';
 import type { CharacterKey } from '../render/artpack';
 import { lowHpPulse, mostUrgentStat, moveSpeedFactor } from '../render/feedback';
+import { combatFeedbackSignals } from '../render/combatFeedback';
 import { GAME_CONFIG } from '../core/config';
 import {
   markResolved,
@@ -72,19 +92,19 @@ import {
   type EncounterChoice,
 } from '../systems/encounters';
 import { encounterSpots, nudgeSpotX, placeClearX } from '../systems/encounterSpots';
-import { resolveRound, playerCombatant, GUARD_ENERGY_RESTORE, type CombatAction, type CombatRound, type Combatant } from '../systems/combat';
-import { MONSTERS, applyBehavior, behaviorModifiers, rollMonster } from '../systems/monsters';
-import { guardianDamageMult, lootBonus, moveSpeedMult } from '../systems/relics';
+import { applyCombatDamage, resolveRound, playerCombatant, GUARD_ENERGY_RESTORE, type CombatAction, type CombatRound, type Combatant } from '../systems/combat';
+import { MONSTERS, applyBehavior, behaviorModifiers, rollMonster, shouldCowardBreakOff } from '../systems/monsters';
+import { relicDamageMultForCombat, lootBonus, moveSpeedMult } from '../systems/relics';
 import { modeGuardianDamageMult } from '../systems/modes';
 import { buy, sell, shopStock, type ShopEntry } from '../systems/shop';
-import { charge, recordShortcut, shortcutAvailable, shortcutPrice, shortcutSkip, timesTaken } from '../systems/shortcut';
+import { charge, recordShortcut, shortcutOffer } from '../systems/shortcut';
 import { deriveSeed, makeRng } from '../core/rng';
 import { addItem } from '../systems/InventorySystem';
-import { clearSave, saveFailureCount, saveToStorage } from '../systems/SaveSystem';
+import { clearSave, saveFailureEpisodeCount, saveToStorage } from '../systems/SaveSystem';
 import { playSfx } from '../render/audio';
 import { applyPanelDepth, buildPanel, createMarker, lockToScreen, HUD_FEEDBACK_DEPTH, PANEL_DEPTH, placeMarker, placeMarkerLeftOf, type PanelObject } from '../render/panels';
 import {
-  HUD_BAR_H,
+  FONT_FAMILY,
   HUD_FOOT_H,
   STAT_COLORS,
   TYPE,
@@ -94,21 +114,28 @@ import {
   buildPanelWell,
   drawStatBar,
 } from '../render/uiKit';
-import { ENV_FLOOR_KEY, ENV_WALL_KEY } from '../render/artpack';
+import { BUNK_SLEEPER_KEY, ENV_FLOOR_KEY, ENV_WALL_KEY, floorBackdropKey, NIGHT_OVERLAY_KEY } from '../render/artpack';
 import {
+  ATTACK_FRAME_START,
+  ATTACK_FRAMES,
+  FRAME_H,
+  FRAME_W,
   WALK_CHARACTERS,
   attackAnimKey,
+  attackPose,
   dieAnimKey,
   hurtAnimKey,
   idleAnimKey,
+  joint,
   pickupAnimKey,
   searchAnimKey,
   walkAnimKey,
   walkSheetKey,
 } from '../render/walkcycle';
+import { WEAPON_H, WEAPON_W, nextWeaponVisual, weaponSwingAngle, weaponVisual, type WeaponVisualId } from '../render/weapon.ts';
 import { itemIconKey } from '../render/itemIcons';
 import { containerTextureKey } from '../render/furniture';
-import { corridorTint, drawCorridorRoom } from '../render/corridors';
+import { corridorTint, drawCorridorRoom, drawCrowd } from '../render/corridors';
 import {
   ACTOR_DEPTH,
   DUST_DEPTH,
@@ -132,36 +159,154 @@ import {
   buildWallDressing,
 } from '../render/roomDepth';
 import { getItem } from '../data/items';
+import { HUD_LAYOUT, hudClockLabel } from '../render/hudLayout';
 import { RECIPES, getRecipe, type UpgradeId } from '../data/recipes';
-import { NPCS, NPC_FLOOR, getNpc, type NpcDef, type NpcId } from '../data/npcs';
+import { getNpc, npcsOnFloor, type NpcDef, type NpcId } from '../data/npcs';
+import { ALIN_REPAIR_MATERIALS, closedFloorGateForTransition, isAlinRepairGateOpen } from '../data/floorGates';
 import { trade } from '../systems/TradeSystem';
+import { aiNpcConfig, npcFactFromDef } from '../ai/config';
+import { OllamaBrain } from '../ai/brains/ollamaBrain';
+import { LocalPersonaBrain } from '../ai/brains/localPersonaBrain';
+import { OptionTreeBrain } from '../ai/brains/optionTreeBrain';
+import { createNpcState, createNpcStateFor, NPC_PROFILES } from '../data/npcPersonalities';
+import { loadNpcState, recordMemory, saveNpcState } from '../systems/NpcMemory';
+import { decideNpcAction, isDialogueFresh, type DialogueSession, type NpcRuntimeConfig } from '../systems/NpcRuntime';
+import { runAlinRepairScenario, type AlinRepairModelPort, type AlinRepairScenarioResult } from '../scenarios/alinRepairDemo';
+import { parseRepairIntent, type RepairIntentDecision } from '../ai/repairIntent';
+import { COMPETITION_TRUST_THRESHOLDS } from '../ai/competitionRules';
+import { runAlinGiftScenario, type AlinGiftScenarioResult } from '../scenarios/alinGiftDemo';
+import { runSocialGiftScenario, type SocialScenarioResult } from '../scenarios/socialNpcDemo';
+import {
+  blackoutAlinOptionLabel,
+  blackoutRepairNarration,
+  dispatchBlackoutAlin,
+  dispatchBlackoutTrade,
+  ensureBlackoutHelpRequested,
+  observeBlackout,
+  runAzhenExchange,
+  runBlackoutRepair,
+  runXiaozhouTrade,
+  syncBlackoutCrisis,
+  type BlackoutModelPort,
+  type BlackoutRepairResult,
+  type BlackoutTradeModelPort,
+  type BlackoutTradeRunResult,
+} from '../scenarios/blackoutCrisis';
+import { blackoutStageOf } from '../data/blackoutCrisis';
+import {
+  detectNpcAutonomyTrigger,
+  initNpcAutonomyCursor,
+  NPC_AUTONOMY_ACTOR,
+  NPC_AUTONOMY_MIN_INTERVAL_MINUTES,
+  npcAutonomyThrottled,
+  runNpcAutonomyTick,
+  type NpcAutonomyCursor,
+  type NpcAutonomyModelPort,
+  type NpcAutonomyProposal,
+  type NpcAutonomyResult,
+} from '../systems/NpcWorldTick';
+import { proposeWithBrain } from '../ai/competitionModelBridge';
+import { MAX_UTTERANCE } from '../ai/rulesExecutor';
+import { computeDialogueLayout } from './dialogueLayout';
+import { serializeAlinGiftRun, serializeAlinRepairRun, serializeSocialGiftRun } from '../ai/competitionRunExport';
+import {
+  createWandererDecisionConfig,
+  decideWandererIntent,
+  WandererAutonomyController,
+  type WandererIntent,
+  type WandererSituation,
+} from '../systems/NpcAutonomy';
+import type { NpcPersistedState } from '../ai/types';
 import type { ActiveEvent, GameState, GeneratedContainer, GeneratedFloor, ItemId, ShelterAction } from '../core/gameTypes';
 
 const INVENTORY_SLOTS = 12;
 // Row pitch for the inventory list: 20px fits a full-size 16x16 icon with a 2px
 // gap either side, and keeps every offset an integer (no scaling, no blur).
-// Crafting rows: same 16px icon, 24px pitch keeps the cost text readable.
-const CRAFT_ROW_PITCH = 24;
+// Craft rows use separate name/status and material lines, with enough vertical
+// pitch to keep long costs clear of the status column.
+const CRAFT_ROW_PITCH = 48;
 // HUD type scale (docs/05_ART_GUIDE.md §2: no size too small to read). Title 16 /
 // body 13 / auxiliary 11 — all integer pixels, since any fractional size would be
 // resampled and blur the pixel look.
 const TYPE_BODY = 26;
 const TYPE_AUX = 22;
+// Keep a little breathing room between the moving actor and the fixed HUD bands.
+const STAIR_CAMERA_HUD_GAP = 12;
+
+const WANDERER_FLEE_SAFE_DISTANCE = 280;
+const WANDERER_FLEE_EXIT_MARGIN = 24;
+
+// ── the dorm's bunk rows ──────────────────────────────────────────────────
+//
+// A dormitory for tens of thousands does not give each resident a room: it
+// gives them a bunk in a rank of bunks, with a body under every blanket. Floor 1
+// is therefore two rows of them, and the spacing is what carries the reading.
+//
+// Pitch 96 against a 96px-wide sprite: the beds nearly touch, which is the
+// point. A comfortable gap turns the same sprites into hotel furniture.
+//
+// The front row is pitched clear of the three things already standing on floor
+// 1 — the containers cluster around 160, the workbench is at 480 and the
+// player's own bed is at 1120 — and stops at 972 so it does not run into the
+// own bed. The back row is offset half a pitch, which is what stops the two rows
+// merging into one long rank.
+//
+// AND CLEAR OF THE FOUR THINGS THE FLOOR IS FOR. Every front bunk is a hot zone
+// with INTERACT_DISTANCE = 44 of reach, and three of floor 1's props are also
+// hot zones: the cabinet at 160, the workbench at 480, the player's own bed at
+// 1120 — and the player enters at ENTRY_X = 640.
+//
+// The binding rule is not "don't stand on the prop", it is "no point on the
+// floor is inside two radii at once". A bed 76px from the cabinet (upstream had
+// one at 236) is 76 apart, and 76 < 88 = 2 × 44, so the walk-up to the cabinet
+// passes through a point where E opens a mattress instead of the locker the
+// onboarding line points at. Every front bunk is therefore kept more than 2 ×
+// INTERACT_DISTANCE + margin from every prop, from the spawn, and from the beds
+// beside it. That is the seven positions below; a solver check walks the whole
+// 1280px floor and finds no position reaching two of them.
+//
+// The back row is scenery: it stands above the walkable line at 0.72 scale and
+// registers no hot zone (see drawDormBeds), so it can be as dense as the wall
+// allows without stealing a single keypress. Fifteen bunks in the room, and the
+// crowd layer puts another twelve people on the floor per room beside them.
+const DORM_FRONT_BEDS: readonly number[] = [260, 352, 580, 688, 780, 872, 964];
+const DORM_BACK_BEDS: readonly number[] = [268, 356, 444, 596, 680, 764, 848, 932];
+// Where the rows stand. The front row's feet are at the walkable line the props
+// use (FLOOR_HEIGHT - 60); the back row is higher up the wall and smaller, which
+// is the whole depth cue.
+const BUNK_FRONT_Y = FLOOR_HEIGHT - 60;
+const BUNK_BACK_Y = BUNK_FRONT_Y - 26;
+const BUNK_BACK_SCALE = 0.72;
+
+// ── the two depths that make the dorm readable ────────────────────────────
+//
+// The bunk rows are 13 sprites at depth 4 standing right where the containers,
+// the workbench and the player's own bed are. Those props kept Phaser's default
+// depth 0, so the rows printed straight over them and the first build shipped
+// with 储物柜 / 工作台 / 床（睡觉） sliced in half by mattresses — the labels of
+// the three things the player actually interacts with, hidden behind scenery.
+//
+// CONTAINER_DEPTH puts the props on the same plane as the front bunk row;
+// LABEL_DEPTH puts every furniture label above all of it, which is the rule the
+// HUD already follows: words go on top. ACTOR_DEPTH (5) is above both, so the
+// player still walks in front of a bunk rather than behind it.
+const CONTAINER_DEPTH = 4;
+const LABEL_DEPTH = 6;
 
 // Row pitch for the four HUD stat bars. 15px gives an 11px label plus a 7px bar
 // with breathing room; 13px was too cramped to read at a glance.
 
 const STAT_BARS: Array<{ key: 'hp' | 'hunger' | 'thirst' | 'energy'; label: string; color: number }> = [
-  { key: 'hp', label: 'HP', color: 0xe56d63 },
-  { key: 'hunger', label: '饥', color: 0xf4b66a },
-  { key: 'thirst', label: '渴', color: 0x6aa8e5 },
-  { key: 'energy', label: '精', color: 0x77c6a4 },
+  { key: 'hp', label: '生命', color: 0xe56d63 },
+  { key: 'hunger', label: '饥饿', color: 0xf4b66a },
+  { key: 'thirst', label: '口渴', color: 0x6aa8e5 },
+  { key: 'energy', label: '精力', color: 0x77c6a4 },
 ];
 
 // Body heat gets its own readout rather than a fifth bar: it is the one stat a
 // floor owns, so it reads as "where you are" as much as "how you are". The bar
 // would have said the latter and hidden the former.
-const TEMP_LABEL = '温';
+const TEMP_LABEL = '体温值';
 
 // Ailment labels, so the HUD and the item flash name the same thing the same way.
 const AILMENT_LABEL: Record<string, string> = {
@@ -176,9 +321,6 @@ const AILMENT_LABEL: Record<string, string> = {
 // bar each), then the right-aligned score and gold. These are computed once
 // here rather than sprinkled through buildHud, so moving a column is one edit.
 // All doubled with the design canvas (640x360 -> 1280x720).
-const HUD_STAT_X = 200;
-const HUD_STAT_PITCH = 168;
-const HUD_STAT_BAR_W = 104;
 const PAUSE_OPTIONS = ['继续游戏', '塔楼地图', '重新开始', '返回标题'];
 
 // OVERHAUL: the daily objective's one-line label, per goal kind.
@@ -213,7 +355,7 @@ const SHELTER_ROWS: Array<{ action: ShelterAction; label: string; value: string 
   { action: 'repair', label: '修理', value: '木材×2 + 胶带×1' },
   { action: 'care', label: '照顾邻居', value: '口粮×1 · 压力 -12' },
 ];
-type GameKey = 'e' | 'esc' | 'i' | 'enter' | 'c' | 'm' | 's' | 'f' | 'up' | 'down';
+type GameKey = 'e' | 'esc' | 'i' | 'enter' | 'c' | 'm' | 's' | 'f' | 'q' | 'up' | 'down';
 type DirKeys = {
   up: Phaser.Input.Keyboard.Key;
   down: Phaser.Input.Keyboard.Key;
@@ -227,16 +369,38 @@ type DirKeys = {
 // renders and feeds input back through pure logic functions.
 export class GameScene extends Phaser.Scene {
   private player!: Phaser.GameObjects.Sprite;
+  /** The manually selected visual weapon in the survivor's hand. */
+  private weapon?: Phaser.GameObjects.Image;
+  private selectedVisualWeapon: WeaponVisualId = 'crowbar';
+  private syncedVisualWeapon?: WeaponVisualId;
   private cursors!: DirKeys;
   private wasd!: { left: Phaser.Input.Keyboard.Key; right: Phaser.Input.Keyboard.Key };
   private keyE!: Phaser.Input.Keyboard.Key;
   private keyEsc!: Phaser.Input.Keyboard.Key;
   private keyI!: Phaser.Input.Keyboard.Key;
   private keyEnter!: Phaser.Input.Keyboard.Key;
+  private portraitMode = false;
+  private portraitWidth = DESIGN_WIDTH;
+  private hudContextBottom: number = HUD_LAYOUT.contextBottom;
+  private statBarLayout: Array<{ x: number; y: number; width: number }> = [];
+  private touchDirectionPointers = new Map<number, 'left' | 'right'>();
+  private clearTouchDirections = (): void => { this.touchDirectionPointers.clear(); };
+  private touchControls: Array<Phaser.GameObjects.GameObject & { setVisible(visible: boolean): unknown }> = [];
 
   private floorView!: GeneratedFloor;
   private containerObjs = new Map<string, { box: Phaser.GameObjects.Graphics | Phaser.GameObjects.Image; label: Phaser.GameObjects.Text }>();
   private groundObjs = new Map<string, Phaser.GameObjects.Rectangle>();
+  // The dorm's bunk rows, keyed by the same id the loot logs use
+  // (`dorm_bed_<floor>_<x>`). Only floor 1's bunks are interactive today, so
+  // this normally holds 13 entries and is rebuilt on every floor draw.
+  //
+  // `own` marks the one bed the player actually owns — the row's beds are all
+  // searchable, but only the player's own is where sleeping happens, and the
+  // difference has to be caught at the interaction, not inferred from x.
+  private bunkObjs = new Map<string, { x: number; own: boolean; objects: Phaser.GameObjects.GameObject[] }>();
+  // The "Z z" marks above sleeping bodies, so they can breathe. Each carries its
+  // own baseline and phase; they are dropped when their bunk is broken up.
+  private dormSleepers: Array<{ obj: Phaser.GameObjects.Text; baseY: number; phase: number }> = [];
   private floorObjects: Phaser.GameObjects.GameObject[] = [];
   private wanderer?: Phaser.GameObjects.Sprite;
   /** the dim red pool that makes the wanderer findable in the dark */
@@ -251,6 +415,10 @@ export class GameScene extends Phaser.Scene {
   // OVERHAUL: the wanderer's stalk/lunge state machine. Lives beside the sprite
   // because the scene owns the movement it drives.
   private wandererAI?: WandererAI;
+  private wandererIntent: WandererIntent = 'attack';
+  private wandererAutonomy = new WandererAutonomyController();
+  private wandererEventKey = '';
+  private wandererLastEncounter = '';
   // Not field-initialised-only: a scene restart re-runs create() but not the
   // class fields, so clearFloor() zeroes this too. Left over, a restarted floor
   // would resume the run already at top speed.
@@ -262,10 +430,12 @@ export class GameScene extends Phaser.Scene {
   // switch back on the very next frame and the clip would never be seen.
   private actionAnimKey = '';
   private actionAnimUntil = 0;
+  private playerHitFxToken = 0;
 
   private clockText!: Phaser.GameObjects.Text;
   private barsGfx!: Phaser.GameObjects.Graphics;
   private statLabels: Phaser.GameObjects.Text[] = [];
+  private statValues: Phaser.GameObjects.Text[] = [];
   private invCountText?: Phaser.GameObjects.Text;
   private invCells: Phaser.GameObjects.Rectangle[] = [];
   private invDetailName?: Phaser.GameObjects.Text;
@@ -310,8 +480,10 @@ export class GameScene extends Phaser.Scene {
   private shelterOpen = false;
   private shelterSelected = 0;
   private shelterObjects: PanelObject[] = [];
+  private shelterInputObjects: Phaser.GameObjects.Zone[] = [];
   private shelterMarker!: Phaser.GameObjects.Image;
   private feedbackTimer?: Phaser.Time.TimerEvent;
+  private introFeedbackTimeout?: number;
   private lastClock = '';
   private lastStats = '';
 
@@ -324,10 +496,13 @@ export class GameScene extends Phaser.Scene {
 
   private craftingOpen = false;
   private craftObjects: PanelObject[] = [];
-  private craftRows: Array<{ band: Phaser.GameObjects.Rectangle; name: Phaser.GameObjects.Text; status: Phaser.GameObjects.Text }> = [];
+  private craftRows: Array<{ band: Phaser.GameObjects.Rectangle; name: Phaser.GameObjects.Text; cost: Phaser.GameObjects.Text; status: Phaser.GameObjects.Text }> = [];
   private craftMarker!: Phaser.GameObjects.Image;
   private craftSelected = 0;
   private nightOverlay!: Phaser.GameObjects.Rectangle;
+  // 夜幕的冷色纹理层（可选）。原矩形负责压暗，这一层只补色温；
+  // 纹理缺失时不创建，游戏退回原来的纯压暗，行为完全不变。
+  private nightTint?: Phaser.GameObjects.TileSprite;
   /** the warm pool the player carries; only visible once night falls */
   private playerLight?: Phaser.GameObjects.Image;
   // OVERHAUL Art Pass: the floor's lighting layer (warm pools, cool ambient,
@@ -344,13 +519,100 @@ export class GameScene extends Phaser.Scene {
   private keyM!: Phaser.Input.Keyboard.Key;
   private keyS!: Phaser.Input.Keyboard.Key;
   private keyF!: Phaser.Input.Keyboard.Key;
+  private keyQ!: Phaser.Input.Keyboard.Key;
 
   private dialogueOpen = false;
-  private dialogue: { npc: NpcId; level: 'main' | 'trade'; selected: number; message: string; lineToggle: number } | null = null;
+  // sessionId/revision：AI 异步返回的保鲜键。玩家每次开对话 sessionId+1，
+  // 每次操作 revision+1；过期 AI 结果不得覆盖新对话（P1-2）。
+  private dialogueSessionSeq = 0;
+  private dialogue: { npc: NpcId; level: 'main' | 'trade' | 'gift'; selected: number; message: string; messageSource: 'script' | 'offline-ai' | 'ollama' | 'fallback' | 'competition-offline'; lineToggle: number; sessionId: number; revision: number } | null = null;
+  private dialogueGiftPage = 0;
+  private dialogueGiftPending = false;
+  /** Last deterministic competition result, available to Phaser integration tests. */
+  private lastAlinRepairResult?: AlinRepairScenarioResult;
+  /** 最近一次模型对维修表达的意图（含拒绝），供对话文案如实显示。 */
+  private lastRepairIntentNote?: RepairIntentDecision;
+  /**
+   * 维修流程重入锁。
+   *
+   * 一次维修要等模型回话，中间有几百毫秒到几秒的空窗；这段时间里玩家连按
+   * 交互键会把 `runAlinRepairPlan` 再跑一遍。实测并发两次的后果不算灾难
+   * （第二次观测到门已开、材料已扣，自己 exhausted），但那是**靠下游状态
+   * 恰好变了**兜住的，不是这条路径本身防住了——一旦哪天两次调用读到同一份
+   * 观测，材料就会被扣两遍。
+   *
+   * 锁挂在场景实例上、不进存档：它防的是「同一瞬间的两次点击」，属于 UI
+   * 层的事实，不该污染 `GameState`。也不要改成持久幂等（用 flags 记 opId）
+   * ——那会让「同一分钟故意送两份同样的礼」这种合法操作被当成重复吞掉，
+   * 服务端分不清「重复提交」和「重复意图」。
+   */
+  private repairInFlight = false;
+  /**
+   * 停电危机的「上次已同步到的状态」。
+   *
+   * 危机推进每帧都会被问到，但 `syncBlackoutCrisis` 内部要读 flag、铺库存、
+   * 写过期判定——每帧都跑纯属浪费，而且每次都会返回同一句台词反复 flash。
+   * 这里只记住 `${stage}:${day}`，变了才真正调用。用字段而不是 flag，是因为
+   * 它只是「这一帧要不要问」的缓存，不是剧情事实，不该进存档（存档里已经
+   * 有单调 stage 兜底，重开会重新走一遍初始判定）。
+   */
+  private blackoutSyncedKey = '';
+  /**
+   * 最近一次停电危机维修结果。
+   *
+   * 与 `lastAlinRepairResult` / `lastAlinGiftResult` 一样是 public：E2E 通过
+   * `window.__PHASER_GAME__.scene.getScene('Game')` 读它来断言「危机期确实走
+   * 的是危机场景」。这是既有的集成测试约定，不要改成 private。
+   */
+  lastBlackoutRepairResult?: BlackoutRepairResult;
+  /** 最近一次小周/阿珍的危机交易结果，同样供 E2E 断言走的是哪条路径。 */
+  lastBlackoutTradeResult?: BlackoutTradeRunResult;
+  /**
+   * 停电危机流程的重入锁。
+   *
+   * 与 `repairInFlight` 同因：模型回话期间玩家连按会让整个 propose→validate→
+   * execute 循环并发两遍。维修那条已经证明「靠下游状态恰好变了兜住」不可靠，
+   * 这里从一开始就把锁加上。
+   */
+  private blackoutInFlight = false;
+  /**
+   * 自主 tick 的世界游标：上一次看到的世界长什么样。
+   *
+   * 只用来判断「这一帧有没有发生世界事件」（阶段变化 / 跨整点）。它是**缓存**
+   * 不是剧情事实，所以不进存档：重开局后重新初始化即可，真正决定「这件事是不是
+   * 已经做过」的是 flag（见 `NPC_AUTONOMY_FLAG.handled`）。
+   */
+  private npcAutonomyCursor?: NpcAutonomyCursor;
+  /** 自主 tick 的重入锁：模型回话期间不再发起第二轮。 */
+  private npcAutonomyInFlight = false;
+  /**
+   * 最近一次自主 tick 的结果。Judge Mode 面板靠它展示「这次是谁动的」。
+   *
+   * 与其它 `last*Result` 一样是 public：E2E 与评审要能读到「世界触发过自主
+   * 行为」的证据，而不是只能相信界面上的字。
+   */
+  lastNpcAutonomyResult?: NpcAutonomyResult;
+  /** Last gift result, exposed like the repair result for browser integration diagnostics. */
+  lastAlinGiftResult?: AlinGiftScenarioResult;
+  /** 最近一次赠礼结果；阿林走单 NPC 场景，小周走多 NPC 场景。 */
+  lastGiftResult?: AlinGiftScenarioResult | SocialScenarioResult;
+  private judgePanel?: HTMLElement;
+  /** Judge Mode 的折叠标题：来源与焦点 NPC 必须说真话，见 updateJudgeToggle。 */
+  private judgeToggle?: HTMLButtonElement;
+  private judgePanelContent?: HTMLPreElement;
+  private judgeExportButton?: HTMLButtonElement;
+  private judgeExpanded = false;
+  private judgeLatestResult?: AlinGiftScenarioResult | AlinRepairScenarioResult | SocialScenarioResult;
+  // Offline persona brain is the default. A configured local Ollama opts into
+  // model-generated lines; the original greeting remains the fallback.
+  private aiRuntimes = new Map<string, NpcRuntimeConfig>();
   private dialogueObjects: PanelObject[] = [];
+  /** Modal click shield and option/footer hit areas; kept separate from panel art. */
+  private dialogueInputObjects: Phaser.GameObjects.Zone[] = [];
   /** one selection band per dialogue row, toggled in refreshDialogue */
   private dialogueBands: Array<{ band: Phaser.GameObjects.Rectangle; rule: Phaser.GameObjects.Rectangle }> = [];
   private dialogueTitle!: Phaser.GameObjects.Text;
+  private dialogueSource!: Phaser.GameObjects.Text;
   private dialogueMessage!: Phaser.GameObjects.Text;
   private dialogueOptions: Phaser.GameObjects.Text[] = [];
   private dialogueOptionIcons: Phaser.GameObjects.Image[] = [];
@@ -362,17 +624,17 @@ export class GameScene extends Phaser.Scene {
   private pauseMarker!: Phaser.GameObjects.Image;
   private pauseSelected = 0;
   private lastSavedAbsoluteMinute = Number.NEGATIVE_INFINITY;
-  // B3-01 D9: last save-failure count we already warned about. Survives a scene
-  // restart on purpose — the page's storage is still broken after 重新开始, so
-  // warning again would be right, and the counter has not moved.
-  private lastSaveFailures = 0;
+  // B3-01 D9: last uninterrupted save-failure episode we already warned about.
+  // Survives a scene restart on purpose — storage is still broken after 重新开始,
+  // so there is no reason to re-flash on every failed autosave attempt.
+  private lastSaveFailureEpisodes = 0;
   private lastActiveEvent: ActiveEvent | null = null;
   // Per-frame input guard (GHI-03 m9). Phaser can deliver one DOM keydown
   // several times inside a single frame when several keys land in the same queue
   // drain, so every menu action has to be accepted at most once per frame —
   // otherwise one ArrowDown moves the pause selection two entries and the
   // player lands on 重新开始 when they asked for 塔楼地图.
-  private lastInputFrame: Record<GameKey, number> = { e: -1, esc: -1, i: -1, enter: -1, c: -1, m: -1, s: -1, f: -1, up: -1, down: -1 };
+  private lastInputFrame: Record<GameKey, number> = { e: -1, esc: -1, i: -1, enter: -1, c: -1, m: -1, s: -1, f: -1, q: -1, up: -1, down: -1 };
 
   constructor() {
     super({ key: 'Game' });
@@ -386,7 +648,9 @@ export class GameScene extends Phaser.Scene {
     this.lastActiveEvent = null;
     // The frame counter is monotonic across the session, so a stale slot would
     // never match anyway — reset to keep the per-create state honest.
-    this.lastInputFrame = { e: -1, esc: -1, i: -1, enter: -1, c: -1, m: -1, s: -1, f: -1, up: -1, down: -1 };
+    this.lastInputFrame = { e: -1, esc: -1, i: -1, enter: -1, c: -1, m: -1, s: -1, f: -1, q: -1, up: -1, down: -1 };
+    this.selectedVisualWeapon = 'crowbar';
+    this.syncedVisualWeapon = undefined;
     // Field initialisers do not re-run, so the HUD's cached visibility has to be
     // re-derived against the fresh bag of a restarted run.
     this.bagFullShown = false;
@@ -398,6 +662,10 @@ export class GameScene extends Phaser.Scene {
     this.floorObjects = [];
     this.containerObjs.clear();
     this.groundObjs.clear();
+    // Same reason as clearFloor: a scene restart re-runs create() but not the
+    // field initialisers, so stale bunk zones would point at destroyed images.
+    this.bunkObjs.clear();
+    this.dormSleepers = [];
     this.invObjects = [];
     this.invSlotTexts = [];
     this.invSlotIcons = [];
@@ -408,10 +676,12 @@ export class GameScene extends Phaser.Scene {
     this.pauseOptionTexts = [];
     this.pauseMarker = createMarker(this);
     this.dialogueObjects = [];
+    this.dialogueInputObjects = [];
     this.dialogueOptions = [];
     this.dialogueOptionIcons = [];
     this.dialogueMarker = createMarker(this);
     this.shelterObjects = [];
+    this.shelterInputObjects = [];
     this.shelterMarker = createMarker(this);
     // 重新开始 runs while the pause menu is still open, and these flags survive a
     // restart. Left set, update() early-returns forever and every panel handler
@@ -422,16 +692,44 @@ export class GameScene extends Phaser.Scene {
     this.craftSelected = 0;
     this.dialogueOpen = false;
     this.dialogue = null;
+    // 重入锁也必须在这里归位。字段初始化器不随场景重启重跑（上面几段注释说的
+    // 就是这件事），所以在「维修进行中退出到标题/重开一局」之后，新场景实例会
+    // 继承上一局遗留的 true：`runAlinRepairPlan` 与 `runBlackoutRepairPlan` 都
+    // 以 `if (this.xInFlight) return;` 开头，于是维修永久静默失效，玩家点下去
+    // 没有任何反应、也没有报错。这不是理论风险，是「重开一局必现」。
+    this.repairInFlight = false;
+    this.blackoutInFlight = false;
+    this.npcAutonomyInFlight = false;
+    this.npcAutonomyCursor = undefined;
+    this.lastNpcAutonomyResult = undefined;
+    this.lastAlinRepairResult = undefined;
+    this.lastBlackoutRepairResult = undefined;
+    this.lastAlinGiftResult = undefined;
+    this.judgeLatestResult = undefined;
     this.shelterOpen = false;
     this.shelterSelected = 0;
     this.pauseOpen = false;
     this.pauseSelected = 0;
     this.wanderer = undefined;
     this.wandererHitAt = Number.NEGATIVE_INFINITY;
+    this.wandererAutonomy.cancel();
+    this.wandererIntent = 'attack';
+    this.wandererEventKey = '';
+    this.wandererLastEncounter = '';
     this.stairClimb = undefined;
     this.lastClock = '';
     this.lastStats = '';
 
+    this.portraitMode = isPortraitViewport(window.innerWidth, window.innerHeight);
+    const portraitView = portraitViewportFor(window.innerWidth, window.innerHeight);
+    this.portraitWidth = this.portraitMode ? portraitView.width : DESIGN_WIDTH;
+    this.hudContextBottom = this.portraitMode ? 166 : HUD_LAYOUT.contextBottom;
+    this.cameras.main.setViewport(
+      this.portraitMode ? portraitView.x : 0,
+      0,
+      this.portraitWidth,
+      DESIGN_HEIGHT,
+    );
     this.cameras.main.setBackgroundColor(0x22303a);
     this.cameras.main.setBounds(0, 0, FLOOR_WIDTH, FLOOR_HEIGHT);
     this.nightOverlay = this.add
@@ -453,6 +751,18 @@ export class GameScene extends Phaser.Scene {
       .setDepth(NIGHT_DEPTH)
       .setName('night-overlay');
 
+    // Cold tint on top of the darkening: the audit recorded "night is only a
+    // dark wash, no colour temperature". The texture bakes alpha 5-31/255, so
+    // its strength is fixed by the art; we only fade the whole layer with the
+    // same night factor. It is optional — no texture means no tint, no bug.
+    if (this.textures.exists(NIGHT_OVERLAY_KEY)) {
+      this.nightTint = this.add
+        .tileSprite(FLOOR_WIDTH / 2, FLOOR_HEIGHT / 2, FLOOR_WIDTH, FLOOR_HEIGHT, NIGHT_OVERLAY_KEY)
+        .setAlpha(0)
+        .setDepth(NIGHT_DEPTH)
+        .setName('night-tint');
+    }
+
     // A light the player carries, bright enough to read the floor by.
     //
     // Once night actually rendered, the character's contrast against the wall
@@ -471,15 +781,23 @@ export class GameScene extends Phaser.Scene {
     this.buildDialoguePanel();
     this.buildPausePanel();
     this.bindInput();
+    if (new URLSearchParams(window.location.search).get('demo') === 'ai-npc') this.buildJudgeModePanel();
 
     if (getGame().day === 1) {
-      this.flash('目标：从第 1 层一路爬到第 100000 层。A/D 移动 · E 交互 · I 背包 · C 制作 · M 地图');
+      this.flashOnWallClock('第 1 层：靠近储物柜，按 E 搜刮净水。');
     }
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       // cameras.main can be null during teardown (Phaser 4 shutdown gotcha).
       this.cameras.main?.stopFollow();
       this.feedbackTimer?.remove(false);
+      this.feedbackTimer = undefined;
+      if (this.introFeedbackTimeout !== undefined) window.clearTimeout(this.introFeedbackTimeout);
+      this.introFeedbackTimeout = undefined;
+      this.judgePanel?.remove();
+      this.judgePanel = undefined;
+      this.judgePanelContent = undefined;
+      this.judgeExportButton = undefined;
       this.unbindInput();
     });
   }
@@ -501,6 +819,33 @@ export class GameScene extends Phaser.Scene {
   private viewSize(): { width: number; height: number } {
     const cam = this.cameras.main;
     return { width: cam.width * cam.zoom, height: cam.height * cam.zoom };
+  }
+
+  private panelWidthFor(desktopWidth: number): number {
+    return this.portraitMode ? Math.min(desktopWidth, this.viewSize().width - 24) : desktopWidth;
+  }
+
+  /** Keep the complete stair path visible without changing the resting floor bounds. */
+  private setFloorCameraBounds(
+    floor: number,
+    traversal?: NonNullable<ReturnType<typeof stairTraversalFor>>,
+  ): { topBound: number; bottomBound: number } {
+    const lowest = PLAYABLE_FLOORS_V01[0];
+    const highest = PLAYABLE_FLOORS_V01[PLAYABLE_FLOORS_V01.length - 1];
+    let topBound = floor <= lowest ? -FLOOR_BAND : -FLOOR_HEIGHT * (STACK_ABOVE + 1);
+    let bottomBound = floor >= highest ? FLOOR_HEIGHT + FLOOR_BAND : FLOOR_HEIGHT * (STACK_BELOW + 2);
+
+    if (traversal) {
+      const pathTop = Math.min(traversal.startY, traversal.endY);
+      const pathBottom = Math.max(traversal.startY, traversal.endY);
+      // The camera viewport begins behind the context HUD and ends above the
+      // bottom hint strip. Extend only as far as the actor needs during travel.
+      topBound = Math.min(topBound, pathTop - this.player.displayHeight - this.hudContextBottom - STAIR_CAMERA_HUD_GAP);
+      bottomBound = Math.max(bottomBound, pathBottom + HUD_FOOT_H + STAIR_CAMERA_HUD_GAP);
+    }
+
+    this.cameras.main.setBounds(0, topBound, FLOOR_WIDTH, bottomBound - topBound);
+    return { topBound, bottomBound };
   }
 
   private drawFloor(): void {
@@ -540,7 +885,8 @@ export class GameScene extends Phaser.Scene {
       this.drawBed();
       this.drawWorkbench();
     }
-    if (floor === NPC_FLOOR) this.drawNpcs();
+    // Any floor with residents gets them drawn; drawNpcs() filters by floor.
+    if (npcsOnFloor(floor).length > 0) this.drawNpcs();
     // OVERHAUL: the floor's question marks go up last, above the room.
     this.buildEncounterSpots();
 
@@ -569,6 +915,20 @@ export class GameScene extends Phaser.Scene {
       // painted over by all of them - the player was invisible in the middle of
       // an empty floor with nothing wrong in the console.
       .setDepth(ACTOR_DEPTH);
+    // The selected visual weapon exists from the frame the floor appears, not
+    // from the first step. syncWeapon handles its depth and attack-frame pose.
+    const visual = weaponVisual(this.selectedVisualWeapon);
+    this.weapon?.destroy();
+    this.weapon = this.add
+      .image(state.player.x, PLAYER_FEET_Y - 54, visual.textureKey)
+      .setOrigin(visual.gripX / WEAPON_W, visual.gripY / WEAPON_H)
+      .setScale(visual.displayScale)
+      .setName('visual-weapon')
+      .setDepth(ACTOR_DEPTH - 1);
+    this.syncedVisualWeapon = visual.id;
+    this.floorObjects.push(this.weapon);
+    this.playerLight?.setName('player-light');
+    this.syncPlayerWorldObjects(state.player.x, STAIR_START_Y);
     this.player.play(idleAnimKey(who));
     this.floorObjects.push(this.player);
     // The tower is a cross-section now, so the camera follows on BOTH axes and
@@ -578,16 +938,10 @@ export class GameScene extends Phaser.Scene {
     // 1 following x only, which could never show more than the floor you were
     // standing on.
     const cam = this.cameras.main;
-    cam.setZoom(FLOOR_VIEW_ZOOM);    // The bounds are per-floor, not global. On the bottom floor there is nothing
-    // above it, so the camera must not be allowed to scroll up into the void —
-    // a global bound let it, and the bottom floor showed 200px of empty black
-    // over the dorm. Same at the top of the tower looking down.
-    const topBound = floor <= PLAYABLE_FLOORS_V01[0] ? -FLOOR_BAND : -FLOOR_HEIGHT * (STACK_ABOVE + 1);
-    const bottomBound =
-      floor >= PLAYABLE_FLOORS_V01[PLAYABLE_FLOORS_V01.length - 1]
-        ? FLOOR_HEIGHT + FLOOR_BAND
-        : FLOOR_HEIGHT * (STACK_BELOW + 2);
-    cam.setBounds(-FLOOR_WIDTH * 0.5, topBound, FLOOR_WIDTH * 2, bottomBound - topBound);
+    cam.setZoom(FLOOR_VIEW_ZOOM);
+    // Per-floor bounds avoid showing void at the tower's ends. Horizontal bounds
+    // remain locked to one floor; only vertical space expands while on the stairs.
+    const { topBound, bottomBound } = this.setFloorCameraBounds(floor);
     cam.startFollow(this.player, true, 0.15, 0.15);
     // Centred on the player the moment the floor is drawn: a follow with
     // lerp 0.15 takes a third of a second to catch up, and during that time the
@@ -607,15 +961,119 @@ export class GameScene extends Phaser.Scene {
     this.cameras.main.stopFollow();
     for (const o of this.floorObjects) o.destroy();
     this.floorObjects = [];
+    // The visual weapon went with the floor; drop the reference so drawFloor
+    // builds a new image instead of trying to reuse a destroyed one.
+    this.weapon = undefined;
+    this.syncedVisualWeapon = undefined;
     for (const shadow of this.playerShadow) shadow.destroy();
     this.playerShadow = [];
     this.speedX = 0;
     this.containerObjs.clear();
     this.groundObjs.clear();
+    // The bunks and their sleeping neighbours belong to the floor that is
+    // leaving. Left in place, the Map would hand the next floor a hot zone at a
+    // position from the previous one, and dormSleepers would keep animating a
+    // "Z z" that was destroyed with floorObjects.
+    this.bunkObjs.clear();
+    this.dormSleepers = [];
     this.wanderer?.destroy();
     this.wanderer = undefined;
     this.wandererAI = undefined;
+    this.wandererAutonomy.cancel();
+    this.wandererIntent = 'attack';
+    this.wandererEventKey = '';
     this.clearEncounterSpots();
+  }
+
+  /** Keep the player, carried light and contact shadow on one world position. */
+  private syncPlayerWorldObjects(x: number, y: number): void {
+    this.player.setPosition(x, y);
+    for (const shadow of this.playerShadow) {
+      (shadow as Phaser.GameObjects.Rectangle).setPosition(x, y + 2);
+    }
+    if (this.playerLight) this.playerLight.setPosition(x, y - 40);
+    this.syncWeapon();
+  }
+
+  /**
+   * Puts the crowbar where the survivor's hand is.
+   *
+   * Slung, it sits across the back and behind the figure: the silhouette then
+   * says "armed" while walking, which is the half of the weapon that was missing
+   * entirely - the game drew a bare-handed survivor and then played a slash out
+   * of nothing.
+   *
+   * Swung, it is anchored to the fist of the attack frame that is on screen.
+   * Reading the frame back off the texture rather than off a timer keeps the grip
+   * on the hand even if the clip is retimed, and it means the crowbar and the arm
+   * cannot drift apart.
+   */
+  private syncWeapon(): void {
+    const w = this.weapon;
+    if (!w || !w.active) return;
+    const visual = weaponVisual(this.selectedVisualWeapon);
+    if (this.syncedVisualWeapon !== visual.id) {
+      w.setTexture(visual.textureKey)
+        .setOrigin(visual.gripX / WEAPON_W, visual.gripY / WEAPON_H)
+        .setScale(visual.displayScale);
+      this.syncedVisualWeapon = visual.id;
+    }
+    const flip = this.player.flipX;
+    // A dying survivor lets go of it. The fall clip drops the body through the
+    // height the grip is anchored at, so a held crowbar would hover over the
+    // corpse at waist height. Fading it out and back in on the next non-death
+    // frame is cheaper than a drop animation nobody will be watching the end
+    // card over.
+    if (this.time.now < this.actionAnimUntil && this.actionAnimKey === dieAnimKey('player')) {
+      w.setAlpha(0);
+      return;
+    }
+    const swinging =
+      this.time.now < this.actionAnimUntil && this.actionAnimKey === attackAnimKey('player');
+
+    if (swinging) {
+      const frameNo = Number(this.player.frame?.name ?? ATTACK_FRAME_START);
+      const f = Math.max(0, Math.min(ATTACK_FRAMES - 1, frameNo - ATTACK_FRAME_START));
+      const pose = attackPose(f);
+      const swing = pose.armSwing;
+      // Same construction drawArm() uses for the near arm, so the grip lands on
+      // the pixels that draw the fist rather than near them.
+      const shoulder = { x: pose.shoulder.x + 2, y: pose.shoulder.y + 4 };
+      const elbow = joint(shoulder, 12, swing);
+      const hand = joint(elbow, 11, swing * 0.6);
+      // Frame-local to world: the sheet's anchor is its centre line, and the
+      // whole sprite is mirrored when the survivor faces left.
+      const dx = (hand.x - FRAME_W / 2) * (flip ? -1 : 1);
+      const dy = FRAME_H - hand.y;
+      w.setPosition(this.player.x + dx, this.player.y - dy);
+      // Each appearance has its own frame-by-frame weapon arc. Facing left uses
+      // the mirrored angle; combat animation frames and combat rules are shared.
+      const rot = weaponSwingAngle(this.selectedVisualWeapon, f);
+      w.setRotation(flip ? Math.PI - rot : rot);
+      w.setDepth(ACTOR_DEPTH + 1);
+      w.setAlpha(1);
+      return;
+    }
+
+    // Carried at the hip, angled down and forward.
+    //
+    // Everything above world y≈94 is under the HUD's fade band - three
+    // depth-100 rectangles at alpha 0.88-0.98 that darken the top of the screen
+    // so the status bar reads. A slung crowbar put its visible end exactly in
+    // that band, which is why it measured (31,43,55) on screen while its texture
+    // was drawn in 0xc6d2da: ninety-four percent of it was the mask, not the
+    // weapon. Below the band, at hip height, the grip is inside the silhouette
+    // and 34 of the 42 shaft pixels are clear of it.
+    w.setPosition(this.player.x + (flip ? -20 : 20), this.player.y - 56);
+    // Facing right the bar leans 17° down and forward. Facing left it has to be
+    // a half turn plus that lean, not the negative angle: the texture occupies
+    // its 46 pixels on the +x side of the grip no matter how it is flipped, so a
+    // negated angle points the weapon up and back over the shoulder instead of
+    // down and ahead. The claw's own curl ends up inverted on that side, which
+    // at one pixel of curl is not a thing anyone can see.
+    w.setRotation(flip ? Math.PI - 0.3 : 0.3);
+    w.setDepth(ACTOR_DEPTH - 1);
+    w.setAlpha(1);
   }
 
   // The survivor picked on the meta-select screen, as a walk-sheet key. Falls
@@ -651,7 +1109,9 @@ export class GameScene extends Phaser.Scene {
     // their radii would hijack the key (measured: it silently broke the NPC
     // trade and the journey specs), so each spot is nudged clear first.
     const taken: number[] = [UP_EXIT_X, DOWN_EXIT_X, ...this.floorView.containers.map((c) => c.x)];
-    if (state.currentFloor === NPC_FLOOR) taken.push(...NPCS.map((n) => n.x));
+    // Residents on THIS floor. Using the whole roster would let a 5th-floor
+    // resident push a 2nd-floor question mark out of the way for no reason.
+    taken.push(...npcsOnFloor(state.currentFloor).map((n) => n.x));
     // OVERHAUL Wave C1: the trader joins the taken list so nothing lands on
     // top of him, and he is drawn after the spots so he reads above them.
     // The player arrives at ENTRY_X on every floor, so a trader placed there
@@ -678,7 +1138,7 @@ export class GameScene extends Phaser.Scene {
       const plate = this.add.circle(x, y, 11, PALETTE.ink, 0.85).setDepth(6);
       const dot = this.add.circle(x, y, 9, color, 1).setDepth(7);
       const label = this.add
-        .text(x, y, '?', { fontFamily: 'monospace', fontSize: '26pxpx', color: hex(PALETTE.ink) })
+        .text(x, y, '?', { fontFamily: FONT_FAMILY, fontSize: '26px', color: hex(PALETTE.ink) })
         .setOrigin(0.5)
         .setDepth(8);
       // A 1.9s breath on the plate only, so the disc reads as a beacon without
@@ -693,7 +1153,7 @@ export class GameScene extends Phaser.Scene {
       const trader = this.add.sprite(shopX, PLAYER_FEET_Y, walkSheetKey('npc_alin')).setOrigin(0.5, 1).setDepth(5);
       trader.play(idleAnimKey('npc_alin'));
       const tag = this.add
-        .text(shopX, PLAYER_FEET_Y - 108, '行商', { fontFamily: 'monospace', fontSize: '22pxpx', color: hex(TEXT.highlight), backgroundColor: '#0b0f12cc', padding: { x: 4, y: 2 } })
+        .text(shopX, PLAYER_FEET_Y - 108, '行商', { fontFamily: FONT_FAMILY, fontSize: '22px', color: hex(TEXT.highlight), backgroundColor: '#0b0f12cc', padding: { x: 4, y: 2 } })
         .setOrigin(0.5)
         .setDepth(6);
       this.spotMarkers.set('shop', { x: shopX, isBoss: false, dot: trader as unknown as Phaser.GameObjects.Arc, label: tag });
@@ -759,7 +1219,7 @@ export class GameScene extends Phaser.Scene {
     const { width, height } = this.viewSize();
     const cx = width / 2;
     const cy = height / 2;
-    const panelW = 440;
+    const panelW = this.panelWidthFor(440);
     const panelH = 248;
     const left = cx - panelW / 2;
     const top = cy - panelH / 2;
@@ -772,7 +1232,7 @@ export class GameScene extends Phaser.Scene {
     // what the rest of this panel means.
     this.encounterObjects.push(
       this.add
-        .text(left + panelW - 10, top + 10, `${state.player.gold} 金`, { fontFamily: 'monospace', fontSize: `${TYPE.body}px`, color: hex(PALETTE.lightHigh) })
+        .text(left + panelW - 10, top + 10, `${state.player.gold} 金`, { fontFamily: FONT_FAMILY, fontSize: `${TYPE.body}px`, color: hex(PALETTE.lightHigh) })
         .setOrigin(1, 0.5)
         .setDepth(depth + 6),
     );
@@ -791,31 +1251,49 @@ export class GameScene extends Phaser.Scene {
           selected,
         }),
       );
-      if (!selected) return;
-      // The selected row also shows what the trade would do, since the only
-      // feedback otherwise arrives after the gold is already spent.
-      const canBuy = state.player.gold >= e.price;
-      this.encounterObjects.push(
-        this.add
-          .text(left + panelW - 20, y + 20, canBuy ? 'Enter 买入' : '金币不足', {
-            fontFamily: 'monospace',
-            fontSize: `${TYPE.caption}px`,
-            color: canBuy ? hex(PALETTE.clothHigh) : hex(TEXT.warn),
-          })
-          .setOrigin(1, 0.5)
-          .setDepth(depth + 7),
-      );
+      const hitArea = this.add.zone(left + panelW / 2, y + 13, panelW - 16, 26)
+        .setInteractive({ useHandCursor: true }).setDepth(depth + 8);
+      hitArea.on('pointerdown', () => {
+        if (!this.encounterOpen || getGame().combat || this.encounter) return;
+        this.shopSelected = i;
+        this.buildShopPanel();
+      });
+      this.encounterObjects.push(hitArea);
     });
 
-    // The sell hint lives in its own strip at the bottom: the stock list is
-    // what the player is browsing, and the sell mechanics apply to the whole bag
-    // rather than to the highlighted row.
+    // The buy status has its own line below the stock, rather than sitting on
+    // top of the selected row's price and carried count.
+    const selectedEntry = this.shopEntries[this.shopSelected];
+    if (selectedEntry) {
+      const canBuy = state.player.gold >= selectedEntry.price;
+      this.encounterObjects.push(this.add.text(left + 18, top + 135, canBuy ? '选中商品：可买入' : '选中商品：金币不足', {
+        fontFamily: FONT_FAMILY, fontSize: `${TYPE.caption}px`, color: canBuy ? hex(PALETTE.clothHigh) : hex(TEXT.warn),
+      }).setOrigin(0, 0.5).setName('shop-status').setDepth(depth + 7));
+    }
+    const buttonPitch = this.portraitMode ? 84 : 132;
+    const buttonWidth = this.portraitMode ? 72 : 116;
+    const shopButtons: PanelObject[] = [
+      ...this.panelMouseButton(cx - buttonPitch, top + 177, '买入', () => {
+        if (this.encounterOpen && !getGame().combat && !this.encounter) this.shopBuy();
+      }, buttonWidth),
+      ...this.panelMouseButton(cx, top + 177, '卖出', () => {
+        if (this.encounterOpen && !getGame().combat && !this.encounter) this.shopSell();
+      }, buttonWidth),
+      ...this.panelMouseButton(cx + buttonPitch, top + 177, '关闭', () => {
+        if (this.encounterOpen && !getGame().combat && !this.encounter) this.closeShop();
+      }, buttonWidth),
+    ];
+    shopButtons.forEach((button) => button.setDepth(depth + 8));
+    this.encounterObjects.push(...shopButtons);
+
+    // S sells the selected stock item, not an arbitrary item from the bag.
     const footY = top + panelH - 34;
     this.encounterObjects.push(...buildPanelWell(this, left + 8, footY, panelW - 16, 22, depth + 5));
     this.encounterObjects.push(
       this.add
-        .text(left + 16, footY + 11, 'S 卖出背包里的一件  ·  ESC 离开', { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(TEXT.secondary) })
+        .text(left + 16, footY + 11, this.portraitMode ? '点商品 · 点买入/卖出 · ESC 关' : '↑/↓ 选 · Enter 买 · S 卖选中 · ESC 关', { fontFamily: FONT_FAMILY, fontSize: `${this.portraitMode ? 13 : TYPE.caption}px`, color: hex(TEXT.secondary) })
         .setOrigin(0, 0.5)
+        .setName('shop-help')
         .setDepth(depth + 7),
     );
     // This panel is rebuilt on every open, so it never runs applyPanelDepth -
@@ -833,6 +1311,7 @@ export class GameScene extends Phaser.Scene {
     // The trade, seen. Gold changing hands was a number in the HUD and a line of
     // text; the coin spins over the counter while the deal is open.
     if (r.ok) {
+      saveToStorage(state);
       const coin = startFxLoop(this, 'coin-spin', state.player.x + 26, PLAYER_FEET_Y - 62, LIGHT_DEPTH);
       if (coin) this.encounterObjects.push(coin);
     }
@@ -849,6 +1328,7 @@ export class GameScene extends Phaser.Scene {
     playSfx(r.ok ? 'chest' : 'pickup');
     this.flash(r.ok ? r.message : r.reason);
     if (r.ok) {
+      saveToStorage(state);
       const coin = startFxLoop(this, 'coin-spin', state.player.x + 26, PLAYER_FEET_Y - 62, LIGHT_DEPTH);
       if (coin) this.encounterObjects.push(coin);
     }
@@ -958,6 +1438,38 @@ export class GameScene extends Phaser.Scene {
     this.buildEncounterSpots();
   }
 
+  /** Keep clicks inside a modal from reaching world objects behind it. */
+  private addModalClickShield(objects: Phaser.GameObjects.GameObject[], depth: number): void {
+    const { width, height } = this.viewSize();
+    const shield = this.add
+      .zone(width / 2, height / 2, width, height)
+      .setInteractive()
+      .setDepth(depth + 4)
+      .setScrollFactor(0);
+    shield.on('pointerdown', () => undefined);
+    objects.push(shield);
+  }
+
+  /** An explicit clickable control, rendered above its modal click shield. */
+  private addModalClickTarget(
+    objects: Phaser.GameObjects.GameObject[],
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    depth: number,
+    action: () => void,
+  ): Phaser.GameObjects.Zone {
+    const target = this.add
+      .zone(x, y, width, height)
+      .setInteractive({ useHandCursor: true })
+      .setDepth(depth + 8)
+      .setScrollFactor(0);
+    target.on('pointerdown', action);
+    objects.push(target);
+    return target;
+  }
+
   private buildCombatPanel(): void {
     for (const o of this.encounterObjects) o.destroy();
     this.encounterObjects = [];
@@ -967,14 +1479,15 @@ export class GameScene extends Phaser.Scene {
     const { width, height } = this.viewSize();
     const cx = width / 2;
     const cy = height / 2;
-    const panelW = 440;
-    const panelH = 232;
+    const panelW = this.panelWidthFor(440);
+    const panelH = 248;
     const left = cx - panelW / 2;
     const top = cy - panelH / 2;
     const depth = PANEL_DEPTH.game.dialogue;
     const isBoss = combat.kind === 'boss';
 
     this.encounterObjects.push(...buildPanel(this, cx, cy, panelW, panelH, 'yellow', depth));
+    this.addModalClickShield(this.encounterObjects, depth);
     // OVERHAUL UI: the fight uses the same header strip, segmented bar and row
     // bands as every other panel, instead of its own centred title and a flat
     // two-rectangle HP bar. A boss gets the danger accent on the header rule.
@@ -990,7 +1503,7 @@ export class GameScene extends Phaser.Scene {
     this.encounterObjects.push(
       this.add
         .text(left + panelW - 12, top + 44, `${combat.monster.hp}/${combat.monster.maxHp} · 第 ${combat.turn} 回合`, {
-          fontFamily: 'monospace',
+          fontFamily: FONT_FAMILY,
           fontSize: `${TYPE.caption}px`,
           color: hex(TEXT.dim),
         })
@@ -1001,16 +1514,37 @@ export class GameScene extends Phaser.Scene {
     // The log's tail: the last three lines, on a dark well so they read as a
     // record of what happened rather than as more body text.
     const logTop = top + 56;
-    const logH = 62;
+    const logH = 74;
     this.encounterObjects.push(...buildPanelWell(this, left + 12, logTop, panelW - 24, logH, depth + 5));
     const tail = combat.log.slice(-3);
+    // Combat.log keeps its full, authoritative wording; only the narrow visual
+    // tail is clipped to one line. Fixed 22px rows are enough for the 20px
+    // caption font, but wrapping a long boss/loot result would still let one
+    // record grow into and cover the next row.
+    const logWidth = panelW - 40;
+    const logFont = { fontFamily: FONT_FAMILY, fontSize: `${TYPE.caption}px` };
+    const logMeasure = this.add.text(0, 0, '', logFont).setVisible(false);
+    const fitLogLine = (line: string): string => {
+      const singleLine = line.replace(/[\r\n]+/g, ' ');
+      logMeasure.setText(singleLine);
+      if (logMeasure.width <= logWidth) return singleLine;
+      let prefix = '';
+      for (const glyph of Array.from(singleLine)) {
+        const candidate = `${prefix}${glyph}…`;
+        logMeasure.setText(candidate);
+        if (logMeasure.width > logWidth) break;
+        prefix += glyph;
+      }
+      return `${prefix}…`;
+    };
     tail.forEach((line, i) => {
       this.encounterObjects.push(
         this.add
-          .text(left + 20, logTop + 8 + i * 17, line, { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: i === tail.length - 1 ? hex(TEXT.primary) : hex(TEXT.dim), wordWrap: { width: panelW - 40 } })
+          .text(left + 20, logTop + 8 + i * 22, fitLogLine(line), { ...logFont, color: i === tail.length - 1 ? hex(TEXT.primary) : hex(TEXT.dim) })
           .setDepth(depth + 7),
       );
     });
+    logMeasure.destroy();
 
     // The three actions, as rows with a status column - the key, what it does,
     // and what it costs. A list of three verbs in a row was the old shape.
@@ -1019,32 +1553,101 @@ export class GameScene extends Phaser.Scene {
       ['格挡', '受伤减半', '回 3 精力'],
       ['撤退', '按 ESC', '逃跑可能失败'],
     ];
+    const selectionRows: Array<{
+      highlight: Phaser.GameObjects.Rectangle;
+      marker: Phaser.GameObjects.Rectangle;
+      label: Phaser.GameObjects.Text;
+    }> = [];
     choices.forEach(([label, key, note], i) => {
-      const y = top + 126 + i * 26;
+      const y = top + 136 + i * 26;
       const selected = i === this.combatSelected;
-      if (selected) {
-        this.encounterObjects.push(this.add.rectangle(left + 12, y, panelW - 24, 24, UI.accent).setOrigin(0, 0).setAlpha(0.14).setDepth(depth + 5));
-        this.encounterObjects.push(this.add.rectangle(left + 12, y, 2, 24, UI.accent).setOrigin(0, 0).setDepth(depth + 6));
-      }
+      const highlight = this.add.rectangle(left + 12, y, panelW - 24, 24, UI.accent).setOrigin(0, 0).setAlpha(selected ? 0.14 : 0).setDepth(depth + 5);
+      const marker = this.add.rectangle(left + 12, y, 2, 24, UI.accent).setOrigin(0, 0).setAlpha(selected ? 1 : 0).setDepth(depth + 6);
+      const rowLabel = this.add
+        .text(left + 22, y + 12, label, { fontFamily: FONT_FAMILY, fontSize: `${TYPE.body}px`, color: selected ? hex(PALETTE.lightHigh) : hex(TEXT.primary) })
+        .setOrigin(0, 0.5)
+        .setDepth(depth + 7);
+      selectionRows.push({ highlight, marker, label: rowLabel });
       this.encounterObjects.push(
+        highlight,
+        marker,
+        rowLabel,
         this.add
-          .text(left + 22, y + 12, label, { fontFamily: 'monospace', fontSize: `${TYPE.body}px`, color: selected ? hex(PALETTE.lightHigh) : hex(TEXT.primary) })
-          .setOrigin(0, 0.5)
-          .setDepth(depth + 7),
-        this.add
-          .text(left + panelW - 22, y + 12, `${key} · ${note}`, { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(TEXT.dim) })
+          .text(left + panelW - 22, y + 12, `${key} · ${note}`, { fontFamily: FONT_FAMILY, fontSize: `${TYPE.caption}px`, color: hex(TEXT.dim) })
           .setOrigin(1, 0.5)
           .setDepth(depth + 7),
       );
+      const selectChoice = (): void => {
+        if (!this.encounterOpen || !getGame().combat || this.combatDone) return;
+        this.combatSelected = i;
+        selectionRows.forEach((row, index) => {
+          const isSelected = index === i;
+          row.highlight.setAlpha(isSelected ? 0.14 : 0);
+          row.marker.setAlpha(isSelected ? 1 : 0);
+          row.label.setColor(isSelected ? hex(PALETTE.lightHigh) : hex(TEXT.primary));
+        });
+      };
+      const hitArea = this.add.zone(left + panelW / 2, y + 12, panelW - 24, 24).setInteractive().setDepth(depth + 8);
+      hitArea.on('pointerover', selectChoice);
+      hitArea.on('pointerdown', () => {
+        if (!this.encounterOpen || !getGame().combat || this.combatDone) return;
+        selectChoice();
+        this.activateCombatChoice();
+      });
+      this.encounterObjects.push(hitArea);
     });
 
     this.encounterObjects.push(
       this.add
-        .text(cx, top + panelH - 12, '↑/↓ 选择 · Enter 出招 · ESC 撤退', { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(PALETTE.clothHigh) })
+        .text(cx, top + panelH - 12, '↑/↓ 选择 · Enter 出招 · ESC 撤退 · Q 切换武器外观（仅视觉）', { fontFamily: FONT_FAMILY, fontSize: `${TYPE.caption}px`, color: hex(PALETTE.clothHigh) })
         .setOrigin(0.5)
         .setDepth(depth + 7),
     );
     lockToScreen(this.encounterObjects);
+  }
+
+  /**
+   * The visible swing: the arc, its mirroring, and the crit flash on a kill.
+   *
+   * Shared by the turn-based fight and the single-roll encounter, because they
+   * are the same gesture - the survivor swings the crowbar - and two copies of
+   * the scale and the facing rule would drift apart.
+   */
+  private playSwingFx(killed = false): void {
+    const state = getGame();
+    const facing = this.player?.flipX ? -1 : 1;
+    const visual = weaponVisual(this.selectedVisualWeapon);
+    const slash = playFx(this, visual.effect, state.player.x + 30 * facing, PLAYER_FEET_Y - 18, LIGHT_DEPTH, {
+      scale: visual.effectScale,
+      timeScale: visual.effectTimeScale,
+    });
+    // The arc is drawn facing right; a survivor facing left needs it mirrored or
+    // the slash trails behind them.
+    if (slash) slash.setFlipX(facing < 0);
+    if (killed) {
+      playFx(this, 'crit-hit', state.player.x + 30 * facing, PLAYER_FEET_Y - 30, LIGHT_DEPTH + 1, { scale: 1.4 });
+    }
+  }
+
+  /** Brief red body flash for confirmed incoming damage; presentation only. */
+  private flashPlayerHurt(): void {
+    const player = this.player;
+    if (!player?.active) return;
+    const token = ++this.playerHitFxToken;
+    player.setTint(0xff6b62).setTintMode(Phaser.TintModes.FILL);
+    this.time.delayedCall(110, () => {
+      if (player.active && token === this.playerHitFxToken) player.clearTint();
+    });
+  }
+
+  /** Weapon-agnostic contact spark; only called after the combat result says a hit landed. */
+  private playGenericHitSpark(): void {
+    const state = getGame();
+    const facing = this.player?.flipX ? -1 : 1;
+    playFx(this, 'hit-spark', state.player.x + 42 * facing, PLAYER_FEET_Y - 34, LIGHT_DEPTH + 2, {
+      scale: 0.7,
+      timeScale: 1.4,
+    });
   }
 
   // Feedback is deliberately downstream of the pure combat result. It can add
@@ -1052,15 +1655,22 @@ export class GameScene extends Phaser.Scene {
   // or decides whether the turn continues.
   private playCombatFeedback(round: CombatRound, action: CombatAction): void {
     const state = getGame();
-    if (round.playerDamage > 0) {
-      playFx(this, 'sword-slash', state.player.x + 28, PLAYER_FEET_Y - 52, LIGHT_DEPTH);
-      if (round.monsterDead) playFx(this, 'crit-hit', state.player.x + 28, PLAYER_FEET_Y - 52, LIGHT_DEPTH + 1);
+    const visual = combatFeedbackSignals(round, action);
+    // The swing happens whether or not it lands.
+    //
+    // It used to be gated on playerDamage > 0, which meant a miss produced
+    // nothing on screen at all - and with the fight's accuracy the miss was the
+    // common case. The one visual sign that the survivor carries a weapon was an
+    // effect that appeared in roughly half the rounds, for two thirds of a
+    // second, above a figure holding nothing. A swing that whiffs still swings.
+    if (visual.swing) this.playSwingFx(round.monsterDead);
+    if (visual.hitSpark) this.playGenericHitSpark();
+    if (visual.parry) {
+      playFx(this, 'parry', state.player.x + 10, PLAYER_FEET_Y - 50, LIGHT_DEPTH + 1, { scale: 1.3 });
     }
-    if (action === 'guard' && round.monsterDamage > 0 && !round.fled) {
-      playFx(this, 'parry', state.player.x + 10, PLAYER_FEET_Y - 50, LIGHT_DEPTH + 1);
-    }
-    if (round.monsterDamage > 0 && !round.fled) {
+    if (visual.playerHurt) {
       playFx(this, 'hit-flash', state.player.x, PLAYER_FEET_Y - 48, LIGHT_DEPTH + 2);
+      this.flashPlayerHurt();
     }
   }
 
@@ -1087,35 +1697,38 @@ export class GameScene extends Phaser.Scene {
     combat.guarding = action === 'guard';
     this.playCombatFeedback(round, action);
 
+    // The swing is the action's, not the damage's. Gating the clip on
+    // playerDamage > 0 meant a miss had no swing either, so the crowbar stayed
+    // slung across the survivor's back while the arc played out of thin air. The
+    // arm and the weapon have to agree, and the arc is the arm's.
+    if (action === 'attack') this.playActionAnim(attackAnimKey('player'), 320);
     if (round.playerDamage > 0) {
       combat.monster.hp = Math.max(0, combat.monster.hp - round.playerDamage);
-      this.playActionAnim(attackAnimKey('player'), 300);
     }
     if (action === 'guard') {
       state.player.energy = Math.min(GAME_CONFIG.player.energyMax, state.player.energy + GUARD_ENERGY_RESTORE);
     }
+    // Check post-action HP independently of hit rolls: a coward already below
+    // its threshold flees even when the player's attack misses this turn.
+    if (shouldCowardBreakOff(combat.monster, round)) {
+      combat.log.push(`${combat.monster.name} 伤痕累累地逃走了。`);
+      this.finishCombat('coward');
+      return;
+    }
     if (round.monsterDamage > 0 && !round.monsterDead && !round.fled) {
-      // A coward that dropped below its threshold breaks off the fight and
-      // runs — the player keeps what they already did to it.
-      const cowardFrac = behaviorModifiers('coward').fleeAtHpFrac;
-      if (combat.monster.behavior === 'coward' && cowardFrac > 0 && combat.monster.hp / combat.monster.maxHp < cowardFrac) {
-        combat.log.push(`${combat.monster.name} 伤痕累累地逃走了。`);
-        this.finishCombat('coward');
-        return;
-      }
-      // OVERHAUL Wave B2/B3: the guardian totem and easy mode both soften the
-      // hit the player takes; the relic applies to any monster, the mode only
-      // to the guardian.
-      const soften = (combat.kind === 'boss' ? guardianDamageMult(state.relics ?? []) * modeGuardianDamageMult(state.mode ?? 'adventure') : guardianDamageMult(state.relics ?? []));
-      const dmg = Math.max(1, Math.round(round.monsterDamage * soften));
-      state.player.hp = Math.max(0, state.player.hp - dmg);
+      // The guardian totem and easy mode soften guardian attacks only; ordinary
+      // ambushes retain their full damage.
+      const relicMult = relicDamageMultForCombat(combat.kind, state.relics ?? []);
+      const modeMult = combat.kind === 'boss' ? modeGuardianDamageMult(state.mode ?? 'adventure') : 1;
+      const soften = relicMult * modeMult;
+      state.player.hp = applyCombatDamage(state.player.hp, round.monsterDamage, soften);
       if (action === 'guard') this.playActionAnim(hurtAnimKey('player'), 400);
       this.cameras.main.shake(160, 0.008);
     }
     combat.turn += 1;
     this.refreshStats();
 
-    if (round.playerDead || state.player.hp <= 0) {
+    if (state.player.hp <= 0) {
       state.player.hp = 0;
       state.status = 'lost';
       saveToStorage(state);
@@ -1187,7 +1800,7 @@ export class GameScene extends Phaser.Scene {
     // OVERHAUL UI: the outcome uses the same header strip and log well as the
     // fight itself, so the panel does not change shape when the fight ends.
     const outDepth = PANEL_DEPTH.game.dialogue;
-    const outW = 440;
+    const outW = this.panelWidthFor(440);
     const outH = 170;
     const outLeft = cx - outW / 2;
     const outTop = cy - outH / 2;
@@ -1200,7 +1813,7 @@ export class GameScene extends Phaser.Scene {
       this.encounterObjects.push(
         this.add
           .text(outLeft + 20, outTop + 38 + i * 17, line, {
-            fontFamily: 'monospace',
+            fontFamily: FONT_FAMILY,
             fontSize: `${TYPE.caption}px`,
             color: i === tail.length - 1 ? hex(TEXT.primary) : hex(TEXT.dim),
             wordWrap: { width: outW - 40 },
@@ -1210,10 +1823,14 @@ export class GameScene extends Phaser.Scene {
     });
     this.encounterObjects.push(
       this.add
-        .text(cx, outTop + outH - 12, 'Enter / ESC 继续', { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(TEXT.dim) })
+        .text(cx, outTop + outH - 12, '点击继续 · Enter / ESC', { fontFamily: FONT_FAMILY, fontSize: `${TYPE.caption}px`, color: hex(TEXT.dim) })
         .setOrigin(0.5)
         .setDepth(outDepth + 7),
     );
+    this.addModalClickShield(this.encounterObjects, outDepth);
+    this.addModalClickTarget(this.encounterObjects, cx, outTop + outH - 12, outW - 24, 24, outDepth, () => {
+      if (this.encounterOpen && this.combatDone) this.closeCombat();
+    });
     lockToScreen(this.encounterObjects);
     // The fight is over: the outcome screen waits for one Enter, then
     // closeCombat clears state.combat and the floor's spots.
@@ -1238,13 +1855,14 @@ export class GameScene extends Phaser.Scene {
     const { width, height } = this.viewSize();
     const cx = width / 2;
     const cy = height / 2;
-    const panelW = 420;
+    const panelW = this.panelWidthFor(420);
     const panelH = 190;
     const left = cx - panelW / 2;
     const top = cy - panelH / 2;
 
     const depth = PANEL_DEPTH.game.dialogue;
     this.encounterObjects.push(...buildPanel(this, cx, cy, panelW, panelH, 'yellow', depth));
+    this.addModalClickShield(this.encounterObjects, depth);
     // OVERHAUL UI: header strip, the message in an inset well, and choices as
     // banded rows instead of '> label' text runs.
     this.encounterObjects.push(
@@ -1254,7 +1872,7 @@ export class GameScene extends Phaser.Scene {
     this.encounterObjects.push(
       this.add
         .text(left + 20, top + 50, enc.encounter.message, {
-          fontFamily: 'monospace',
+          fontFamily: FONT_FAMILY,
           fontSize: `${TYPE.body}px`,
           color: hex(TEXT.primary),
           wordWrap: { width: panelW - 40 },
@@ -1263,29 +1881,48 @@ export class GameScene extends Phaser.Scene {
         .setDepth(depth + 7),
     );
     if (!enc.resolved) {
+      const encounterRows: Array<{ highlight: Phaser.GameObjects.Rectangle; marker: Phaser.GameObjects.Rectangle; label: Phaser.GameObjects.Text }> = [];
       enc.choices.forEach((choice, i) => {
         const y = top + 84 + i * 28;
         const selected = i === enc.selected;
-        if (selected) {
-          this.encounterObjects.push(
-            this.add.rectangle(left + 12, y, panelW - 24, 26, UI.accent).setOrigin(0, 0).setAlpha(0.14).setDepth(depth + 5),
-            this.add.rectangle(left + 12, y, 2, 26, UI.accent).setOrigin(0, 0).setDepth(depth + 6),
-          );
-        }
+        const highlight = this.add.rectangle(left + 12, y, panelW - 24, 26, UI.accent).setOrigin(0, 0).setAlpha(selected ? 0.14 : 0).setDepth(depth + 5);
+        const marker = this.add.rectangle(left + 12, y, 2, 26, UI.accent).setOrigin(0, 0).setAlpha(selected ? 1 : 0).setDepth(depth + 6);
+        const label = this.add
+          .text(left + 24, y + 13, CHOICE_LABELS[choice], {
+            fontFamily: FONT_FAMILY,
+            fontSize: `${TYPE.body}px`,
+            color: selected ? hex(PALETTE.lightHigh) : hex(TEXT.secondary),
+          })
+          .setOrigin(0, 0.5)
+          .setDepth(depth + 7);
         this.encounterObjects.push(
-          this.add
-            .text(left + 24, y + 13, CHOICE_LABELS[choice], {
-              fontFamily: 'monospace',
-              fontSize: `${TYPE.body}px`,
-              color: selected ? hex(PALETTE.lightHigh) : hex(TEXT.secondary),
-            })
-            .setOrigin(0, 0.5)
-            .setDepth(depth + 7),
+          highlight,
+          marker,
+          label,
         );
+        encounterRows.push({ highlight, marker, label });
+        const selectChoice = (): void => {
+          if (!this.encounterOpen || !this.encounter || this.encounter.resolved) return;
+          this.encounter.selected = i;
+          encounterRows.forEach((row, index) => {
+            const isSelected = index === i;
+            row.highlight.setAlpha(isSelected ? 0.14 : 0);
+            row.marker.setAlpha(isSelected ? 1 : 0);
+            row.label.setColor(isSelected ? hex(PALETTE.lightHigh) : hex(TEXT.secondary));
+          });
+        };
+        const hitArea = this.add.zone(cx, y + 13, panelW - 24, 26).setInteractive({ useHandCursor: true }).setDepth(depth + 8);
+        hitArea.on('pointerover', selectChoice);
+        hitArea.on('pointerdown', () => {
+          if (!this.encounterOpen || !this.encounter || this.encounter.resolved) return;
+          this.encounter.selected = i;
+          this.activateEncounterChoice();
+        });
+        this.encounterObjects.push(hitArea);
       });
       this.encounterObjects.push(
         this.add
-          .text(cx, top + panelH - 12, '↑/↓ 选择 · Enter 确认 · ESC 离开', { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(TEXT.dim) })
+          .text(cx, top + panelH - 12, '点击选项 · ↑/↓ 选择 · Enter 确认 · ESC 离开', { fontFamily: FONT_FAMILY, fontSize: `${TYPE.caption}px`, color: hex(TEXT.dim) })
           .setOrigin(0.5)
           .setDepth(depth + 7),
       );
@@ -1310,10 +1947,14 @@ export class GameScene extends Phaser.Scene {
     enc.resolved = true;
     if (result.items.length > 0) playSfx('chest');
     // A swing reads as a swing: the attack clip plays whenever the player chose
-    // to fight, win or lose.
-    if (choice === 'fight') this.playActionAnim(attackAnimKey('player'), 300);
+    // to fight, win or lose - and so does the arc, for the same reason.
+    if (choice === 'fight') {
+      this.playActionAnim(attackAnimKey('player'), 300);
+      this.playSwingFx();
+    }
     if (result.hpChange < 0) {
       this.cameras.main.shake(160, 0.008);
+      this.flashPlayerHurt();
       this.refreshStats();
     }
     // Outcome panel: the message, and the item flow the player actually got.
@@ -1322,27 +1963,32 @@ export class GameScene extends Phaser.Scene {
     const { width, height } = this.viewSize();
     const cx = width / 2;
     const cy = height / 2;
-    const panelW = 420;
+    const panelW = this.panelWidthFor(420);
     const panelH = 170;
     const left = cx - panelW / 2;
     const top = cy - panelH / 2;
     const isBoss = enc.encounter.kind === 'boss';
-    this.encounterObjects.push(...buildPanel(this, cx, cy, panelW, panelH, 'yellow', PANEL_DEPTH.game.dialogue));
+    const depth = PANEL_DEPTH.game.dialogue;
+    this.encounterObjects.push(...buildPanel(this, cx, cy, panelW, panelH, 'yellow', depth));
+    this.encounterObjects.push(...buildPanelHeader(this, left, top, panelW, ENCOUNTER_TITLES[enc.encounter.kind], isBoss ? UI.danger : UI.accent, depth + 5));
+    this.encounterObjects.push(...buildPanelWell(this, left + 12, top + 26, panelW - 24, 100, depth + 5));
     this.encounterObjects.push(
-      this.add.text(cx, top + 18, ENCOUNTER_TITLES[enc.encounter.kind], { fontFamily: 'monospace', fontSize: '32pxpx', color: isBoss ? hex(TEXT.warn) : hex(PALETTE.lightHigh) }).setOrigin(0.5),
-    );
-    this.encounterObjects.push(
-      this.add.text(left + 20, top + 44, result.message, { fontFamily: 'monospace', fontSize: '26pxpx', color: hex(TEXT.primary), wordWrap: { width: panelW - 40 } }).setOrigin(0, 0),
+      this.add.text(left + 20, top + 38, result.message, { fontFamily: FONT_FAMILY, fontSize: `${TYPE.body}px`, color: hex(TEXT.primary), wordWrap: { width: panelW - 40 } }).setOrigin(0, 0).setDepth(depth + 7),
     );
     const loot = result.items.map((s) => `${getItem(s.itemId).displayName}×${s.quantity}`).join('、');
     if (loot) {
       this.encounterObjects.push(
-        this.add.text(left + 20, top + 96, `获得：${loot}`, { fontFamily: 'monospace', fontSize: '26pxpx', color: hex(TEXT.highlight), wordWrap: { width: panelW - 40 } }).setOrigin(0, 0),
+        this.add.text(left + 20, top + 82, `获得：${loot}`, { fontFamily: FONT_FAMILY, fontSize: `${TYPE.body}px`, color: hex(TEXT.highlight), wordWrap: { width: panelW - 40 } }).setOrigin(0, 0).setDepth(depth + 7),
       );
     }
     this.encounterObjects.push(
-      this.add.text(cx, top + panelH - 14, 'Enter / ESC 继续', { fontFamily: 'monospace', fontSize: '22pxpx', color: hex(TEXT.dim) }).setOrigin(0.5),
+      this.add.text(cx, top + panelH - 12, '点击继续 · Enter / ESC', { fontFamily: FONT_FAMILY, fontSize: `${TYPE.caption}px`, color: hex(TEXT.dim) }).setOrigin(0.5).setDepth(depth + 7),
     );
+    this.addModalClickShield(this.encounterObjects, depth);
+    this.addModalClickTarget(this.encounterObjects, cx, top + panelH - 12, panelW - 24, 24, depth, () => {
+      if (this.encounterOpen && this.encounter?.resolved) this.closeEncounter();
+    });
+    lockToScreen(this.encounterObjects);
     if (state.status === 'lost') {
       this.scene.start('End');
     }
@@ -1356,16 +2002,35 @@ export class GameScene extends Phaser.Scene {
   // — the ceiling shadow, the light sources, and the doors.
   private drawDormRoom(): void {
     const wallH = FLOOR_HEIGHT - FLOOR_BAND;
+    const backdropKey = floorBackdropKey(STARTING_FLOOR);
 
-    const wall = this.add.image(0, 8, ENV_WALL_KEY).setOrigin(0, 0);
-    const floor = this.add.image(0, wallH, ENV_FLOOR_KEY).setOrigin(0, 0);
+    // The floor's own painted backdrop, if this floor has one. It is a whole
+    // cross-section of a floor - ceiling shadow, conduit run, wall, skirting and
+    // the walkable ground band - at exactly FLOOR_HEIGHT tall, so it is drawn as
+    // ONE image at y=0 rather than the wall/floor pair split at wallH.
+    //
+    // Drawing it in two pieces would double-paint the skirting: the backdrop's
+    // ground band is part of the same perspective, and cutting it at wallH would
+    // leave the wall image's own bottom edge showing through.
+    const backdrop = this.textures.exists(backdropKey);
+    if (backdrop) {
+      this.add.image(0, 0, backdropKey).setOrigin(0, 0).setDepth(-10);
+    } else {
+      // Fallback: the shared wall+floor pair. Unchanged behaviour for any floor
+      // without a backdrop, which is what keeps a stripped build bootable.
+      const wall = this.add.image(0, 8, ENV_WALL_KEY).setOrigin(0, 0);
+      const floor = this.add.image(0, wallH, ENV_FLOOR_KEY).setOrigin(0, 0);
+      this.floorObjects.push(wall, floor);
+    }
 
     const g = this.add.graphics();
-    // Ceiling shadow only. The skirting, the two service pipes, the damp patches
-    // and the pinned notice all used to be drawn here; the wall image has them, and
-    // drawing them again printed them straight over the art.
-    g.fillStyle(0x0b0f12, 1);
-    g.fillRect(0, 0, FLOOR_WIDTH, 8);
+    // Ceiling shadow only, and only over the shared art: the backdrop already
+    // has its own ceiling band in the painting. Drawing an 8px black bar over
+    // the backdrop would cut the top off the conduit run.
+    if (!backdrop) {
+      g.fillStyle(0x0b0f12, 1);
+      g.fillRect(0, 0, FLOOR_WIDTH, 8);
+    }
 
     // One lit window per room. The pool is drawn row by row as an ellipse with
     // banded alpha: three stacked rectangles used to sit here, and over textured
@@ -1419,7 +2084,23 @@ export class GameScene extends Phaser.Scene {
       this.floorObjects.push(this.add.image(i * ROOM_WIDTH, wallH, 'tile_door').setOrigin(0.5, 1));
     }
 
-    this.floorObjects.push(wall, floor, g);
+    this.floorObjects.push(g);
+
+    // The roommates. A dormitory floor is not four rooms with one bed each; it
+    // is ranks of packed bunks with a body under every blanket, and this is the
+    // furniture half of that sentence. Drawn here rather than in drawBed()
+    // because the rows are the room, not the player's furniture — and drawn
+    // before the depth cues so the haze and the clutter land on top of them.
+    this.drawDormBeds(STARTING_FLOOR, DORM_FRONT_BEDS, DORM_BACK_BEDS, true);
+
+    // And the people who are not in a bunk. Two-thirds of them lie down and the
+    // rest sit against the wall; drawn after the beds so a body in front reads
+    // as lying among them rather than behind the frames.
+    const crowd: Phaser.GameObjects.GameObject[] = [];
+    for (let r = 0; r < ROOM_COUNT; r++) {
+      drawCrowd(this, crowd, { roomX: r * ROOM_WIDTH, floorY: FLOOR_HEIGHT - 60, floor: STARTING_FLOOR, room: r, depth: 3 });
+    }
+    this.floorObjects.push(...crowd);
 
     // OVERHAUL Art Pass 2: ceiling shadow, baseboard seam, floor gradient and
     // reflections under the lights — the four cues that make a flat side view
@@ -1476,22 +2157,41 @@ export class GameScene extends Phaser.Scene {
     const wallH = FLOOR_HEIGHT - FLOOR_BAND;
     const tint = corridorTint(floor);
 
-    const wall = this.add.image(0, 8, ENV_WALL_KEY).setOrigin(0, 0);
-    const floorBand = this.add.image(0, wallH, ENV_FLOOR_KEY).setOrigin(0, 0);
-    this.floorObjects.push(wall, floorBand);
+    // Same per-floor backdrop rule as drawDormRoom: one whole cross-section
+    // image at y=0 when the floor has one, else the shared wall/floor pair.
+    const backdropKey = floorBackdropKey(floor);
+    const backdrop = this.textures.exists(backdropKey);
+    if (backdrop) {
+      this.floorObjects.push(this.add.image(0, 0, backdropKey).setOrigin(0, 0).setDepth(-10));
+    } else {
+      const wall = this.add.image(0, 8, ENV_WALL_KEY).setOrigin(0, 0);
+      const floorBand = this.add.image(0, wallH, ENV_FLOOR_KEY).setOrigin(0, 0);
+      this.floorObjects.push(wall, floorBand);
+    }
 
-    if (tint) {
+    // The colour wash exists to make five identical corridors distinguishable.
+    // With a real backdrop per floor that job is done by the art, and a 0.16
+    // alpha wash over a painting just dirties it - so it is skipped whenever the
+    // backdrop is present, and kept as the fallback's only separator when not.
+    if (tint && !backdrop) {
       this.floorObjects.push(this.add.rectangle(FLOOR_WIDTH / 2, 8 + (wallH - 8) / 2, FLOOR_WIDTH, wallH - 8, tint.color, tint.alpha));
     }
 
     const g = this.add.graphics();
-    g.fillStyle(0x0b0f12, 1);
-    g.fillRect(0, 0, FLOOR_WIDTH, 8);
+    if (!backdrop) {
+      g.fillStyle(0x0b0f12, 1);
+      g.fillRect(0, 0, FLOOR_WIDTH, 8);
+    }
 
     // Props, room by room. Each theme decides its own dressing; the loop only
     // supplies the room's position so nothing has to recompute the layout.
     const props: Phaser.GameObjects.GameObject[] = [];
     for (let r = 0; r < ROOM_COUNT; r++) {
+      // The floor's population goes in before the theme's props so a crate is
+      // in front of the man sleeping behind it. Depth 2, not 3: the corridor's
+      // wall dressing is also at 1-2 and a body above it would lose its own
+      // shadow, but below the front-row bunks at 4.
+      drawCrowd(this, props, { roomX: r * ROOM_WIDTH, floorY: wallH, floor, room: r, depth: 2 });
       drawCorridorRoom({ scene: this, g, floor, roomX: r * ROOM_WIDTH, floorY: wallH, room: r, objects: props, fixtures: this.lightFixtures });
     }
     this.floorObjects.push(g, ...props);
@@ -1542,13 +2242,13 @@ export class GameScene extends Phaser.Scene {
   // floor band is where it lands.
   private drawExits(floor: number): void {
     if (hasUpExit(floor)) {
-      this.drawStair(UP_EXIT_X, 'up');
-      const upLabel = this.add.text(UP_EXIT_X, FLOOR_HEIGHT - 104, '↑ 上楼', { fontFamily: 'monospace', fontSize: `${TYPE_AUX}px`, color: hex(PALETTE.clothHigh) }).setOrigin(0.5);
+      this.drawStair(UP_EXIT_X, 'up', floor);
+      const upLabel = this.add.text(UP_EXIT_X, FLOOR_HEIGHT - 104, '↑ 上楼', { fontFamily: FONT_FAMILY, fontSize: `${TYPE_AUX}px`, color: hex(PALETTE.clothHigh) }).setOrigin(0.5);
       this.floorObjects.push(upLabel);
     }
     if (hasDownExit(floor)) {
-      this.drawStair(DOWN_EXIT_X, 'down');
-      const downLabel = this.add.text(DOWN_EXIT_X, FLOOR_HEIGHT - 104, '↓ 下楼', { fontFamily: 'monospace', fontSize: `${TYPE_AUX}px`, color: hex(PALETTE.lightHigh) }).setOrigin(0.5);
+      this.drawStair(DOWN_EXIT_X, 'down', floor);
+      const downLabel = this.add.text(DOWN_EXIT_X, FLOOR_HEIGHT - 104, '↓ 下楼', { fontFamily: FONT_FAMILY, fontSize: `${TYPE_AUX}px`, color: hex(PALETTE.lightHigh) }).setOrigin(0.5);
       this.floorObjects.push(downLabel);
     }
   }
@@ -1563,39 +2263,54 @@ export class GameScene extends Phaser.Scene {
    * is the whole point of the cross-section: you can see where the stairs go
    * before you walk to them.
    */
-  private drawStair(x: number, dir: 'up' | 'down'): void {
-    // The flight crosses the shaft from one landing to the opposite landing.
-    // That is also the path used by the player during the visible traversal —
-    // there is no hidden coordinate jump between floors.
-    const y0 = FLOOR_HEIGHT - FLOOR_BAND;
-    const endX = dir === 'up' ? DOWN_EXIT_X : UP_EXIT_X;
-    const y1 = y0 + (dir === 'up' ? -FLOOR_HEIGHT : FLOOR_HEIGHT);
+  private drawStair(x: number, dir: 'up' | 'down', floor: number): void {
+    // Some connections are vertical shafts; the industrial middle connections
+    // use a steep switchback with a small landing. Both shapes share the same
+    // deterministic path as stairPosition(), so the character never leaves the
+    // drawn steps.
+    const y0 = STAIR_START_Y;
+    const y1 = y0 + (dir === 'up' ? -STAIR_RISE : STAIR_RISE);
+    const style = stairStyleFor(floor, dir === 'up' ? 1 : -1);
+    const bendX = stairBendFor(dir === 'up' ? 1 : -1, style);
 
     const g = this.add.graphics();
     const steps = 18;
-    const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
-    // A dark stringer gives the flight a readable silhouette against the wall.
+    const xAt = (t: number): number => x + bendX * Math.sin(Math.PI * t);
+    const yAt = (t: number): number => y0 + (y1 - y0) * t;
+    // A dark stringer gives the shaft or switchback a readable silhouette.
     g.lineStyle(9, PALETTE.shadow, 0.95);
     g.beginPath();
     g.moveTo(x, y0);
-    g.lineTo(endX, y1);
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      g.lineTo(xAt(t), yAt(t));
+    }
     g.strokePath();
     // Individual treads make the route legible at the zoomed-out tower view.
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
-      const px = lerp(x, endX, t);
-      const py = lerp(y0, y1, t);
+      const px = xAt(t);
+      const py = yAt(t);
       g.fillStyle(i % 2 === 0 ? PALETTE.stone : PALETTE.dust, 0.95);
       g.fillRect(Math.round(px - 15), Math.round(py - 2), 30, 4);
     }
-    // A handrail follows the same slope and ends at both landings.
+    if (style === 'steep') {
+      const midX = xAt(0.5);
+      const midY = yAt(0.5);
+      g.fillStyle(PALETTE.stone, 1);
+      g.fillRect(Math.round(midX - 28), Math.round(midY - 3), 56, 6);
+    }
+    // A handrail follows the same path and ends at both landings.
     g.lineStyle(2, PALETTE.dust, 0.7);
     g.beginPath();
     g.moveTo(x + (dir === 'up' ? 12 : -12), y0 - 8);
-    g.lineTo(endX + (dir === 'up' ? 12 : -12), y1 - 8);
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      g.lineTo(xAt(t) + (dir === 'up' ? 12 : -12), yAt(t) - 8);
+    }
     g.strokePath();
     g.fillStyle(PALETTE.stone, 1);
-    g.fillRect(Math.round(endX - 24), Math.round(y1 - 3), 48, 4);
+    g.fillRect(Math.round(x - 24), Math.round(y1 - 3), 48, 4);
 
     g.setDepth(ACTOR_DEPTH - 1);
     this.floorObjects.push(g);
@@ -1604,57 +2319,195 @@ export class GameScene extends Phaser.Scene {
   /**
    * A neighbouring floor, drawn as context rather than as a playable room.
    *
-   * The full renderer is deliberately not reused: it builds the light layer, the
-   * containers, the NPCs and the encounter spots, all of which belong to the
-   * floor the player is standing on and would clobber each other if a neighbour
-   * ran them too. A neighbour needs the wall, the floor band, the tint, a door
-   * or two, and the stair opening — enough to read as another floor of the same
-   * building, and no more. It is also drawn further back in depth and under more
-   * haze, so the cross-section has distance rather than reading as three
-   * screenshots stacked.
+   * It is the same building, so it is dressed like one: the room props, the wall
+   * dressing and the ceiling lights come from the same renderers the player's
+   * floor uses. A neighbour used to be a bare wall with three doors on it, which
+   * read as an empty shaft — the two floors under the player were visibly there
+   * and visibly vacant, and the cross-section promised a tower that the art did
+   * not deliver.
+   *
+   * What a neighbour still does NOT get is everything bound to the floor being
+   * played: the interactive light layer, the containers, the NPCs and the
+   * encounter spots. Those are floor state, and a neighbour running them would
+   * clobber the live floor's.
+   *
+   * The floor is built inside one container in floor-local 0..FLOOR_HEIGHT
+   * coordinates, so the shared renderers work on it unchanged and a single
+   * depth keeps the whole thing behind the playable floor. Container children
+   * paint in insertion order, so this method's push order stands in for the
+   * depth values the live floor uses: base art, then the depth cues, then the
+   * props and their light fixtures.
    */
   private drawNeighbourFloor(floor: number, yOffset: number, isAbove: boolean, distance: number): void {
     const wallH = FLOOR_HEIGHT - FLOOR_BAND;
     const tint = corridorTint(floor);
-    const objs: Phaser.GameObjects.GameObject[] = [];
+    // A container in floor-local coordinates: the shared renderers build the
+    // floor unchanged and one depth keeps all of it behind the playable floor.
+    const preexisting = new Set<Phaser.GameObjects.GameObject>(this.children.list);
+    const layer = this.add.container(0, yOffset).setDepth(STACK_DEPTH);
+    const add = (...objs: Phaser.GameObjects.GameObject[]): void => {
+      for (const o of objs) layer.add(o);
+    };
 
-    objs.push(this.add.image(0, yOffset + 8, ENV_WALL_KEY).setOrigin(0, 0));
-    objs.push(this.add.image(0, yOffset + wallH, ENV_FLOOR_KEY).setOrigin(0, 0));
-    if (tint) {
-      objs.push(this.add.rectangle(FLOOR_WIDTH / 2, yOffset + 8 + (wallH - 8) / 2, FLOOR_WIDTH, wallH - 8, tint.color, tint.alpha));
+    // Base art. The floor's own painted backdrop when it has one, else the
+    // shared wall+floor pair. Same rule as the live floor and drawCorridor -
+    // if the player's floor is painted and the two visible floors around it are
+    // grey rectangles, the cross-section reads as one room pasted into a diagram.
+    const backdropKey = floorBackdropKey(floor);
+    const backdrop = this.textures.exists(backdropKey);
+    if (backdrop) {
+      add(this.add.image(0, 0, backdropKey).setOrigin(0, 0));
+    } else {
+      add(this.add.image(0, 8, ENV_WALL_KEY).setOrigin(0, 0));
+      add(this.add.image(0, wallH, ENV_FLOOR_KEY).setOrigin(0, 0));
+      if (tint) add(this.add.rectangle(FLOOR_WIDTH / 2, 8 + (wallH - 8) / 2, FLOOR_WIDTH, wallH - 8, tint.color, tint.alpha));
+      const ceilingSeam = this.add.graphics();
+      ceilingSeam.fillStyle(0x0b0f12, 1);
+      ceilingSeam.fillRect(0, 0, FLOOR_WIDTH, 8);
+      add(ceilingSeam);
     }
-    const g = this.add.graphics();
-    g.fillStyle(0x0b0f12, 1);
-    g.fillRect(0, yOffset, FLOOR_WIDTH, 8);
-    // doors on the room boundaries, so the floor reads as divided into rooms
-    for (let i = 1; i < ROOM_COUNT; i++) {
-      objs.push(this.add.image(i * ROOM_WIDTH, yOffset + wallH, 'tile_door').setOrigin(0.5, 1));
-    }
-    // the stairwell opening in this floor's ceiling or floor, so the flight
-    // arriving from the player's floor has somewhere to arrive
-    const stairX = isAbove ? DOWN_EXIT_X : UP_EXIT_X;
-    const stairOpeningY = yOffset + wallH - 10;
-    g.fillStyle(PALETTE.ink, 0.85);
-    g.fillRect(stairX - 22, stairOpeningY, 44, 10);
-    g.fillStyle(PALETTE.stone, 1);
-    g.fillRect(stairX - 20, stairOpeningY + 2, 40, 6);
 
-    // Aerial perspective, by distance and not by the floor's own ambience: the
-    // first attempt tinted each neighbour with ambienceFor(floor), which made
-    // the floor below lighter and the floor above darker and read as two
-    // different weather rather than as depth. One cool haze that strengthens
-    // with distance is what actually recedes.
-    const haze = this.add.rectangle(
-      FLOOR_WIDTH / 2,
-      yOffset + FLOOR_HEIGHT / 2,
-      FLOOR_WIDTH,
-      FLOOR_HEIGHT,
-      0x1b2836,
-      0.09 * distance,
+    // The same two-band ambient wash the live floor's light layer lays down,
+    // slightly stronger: the wall keeps its own light at the very top, the wall
+    // band takes the floor's hue, the floor band takes more of it. Without this
+    // a neighbour rendered its props at full colour under nothing but a light
+    // haze, so the floors below read BRIGHTER than the one being played and the
+    // cross-section inverted — the distant floors became the foreground.
+    const amb = ambienceFor(floor);
+    const clearY = FLOOR_HEIGHT * 0.16;
+    const floorTop = FLOOR_HEIGHT * 0.62;
+    // A painted backdrop carries its own light and its own atmosphere, so the
+    // wash is cut to a third: enough to read as "further away", not enough to
+    // turn the painting back into the flat colour it was brought in to replace.
+    // On the shared art the full wash stays - that art has no atmosphere of its
+    // own and the wash is the only depth cue it gets.
+    const wash = backdrop ? 0.35 : 1;
+    add(
+      this.add
+        .rectangle(FLOOR_WIDTH / 2, (clearY + floorTop) / 2, FLOOR_WIDTH, floorTop - clearY, amb.color)
+        .setAlpha(Math.min(0.55, amb.wallAlpha * 1.45) * wash),
     );
-    objs.push(g, haze);
-    for (const o of objs) (o as Phaser.GameObjects.GameObject & { setDepth(n: number): void }).setDepth(STACK_DEPTH);
-    this.floorObjects.push(...objs);
+    add(
+      this.add
+        .rectangle(FLOOR_WIDTH / 2, (floorTop + FLOOR_HEIGHT) / 2, FLOOR_WIDTH, FLOOR_HEIGHT - floorTop, amb.color)
+        .setAlpha(Math.min(0.62, amb.floorAlpha * 1.45) * wash),
+    );
+
+    // Depth cues, identical to the playable floor's so a neighbour reads as a
+    // room seen from further away rather than as a flat backdrop. The seeds are
+    // the floor number: the two neighbours are different floors, not the same
+    // wall printed twice.
+    //
+    // The wall streaks and the floor litter the live floor gets are left out on
+    // purpose: two floors down they are two pixels of noise, and they were 120 of
+    // the neighbour's ~250 objects. What survives is what carries meaning at this
+    // distance — the room's furniture, its doors, its lights.
+    add(...buildRoomDepth(this, { width: FLOOR_WIDTH, wallBottom: wallH, height: FLOOR_HEIGHT, lightXs: [40, 1240] }));
+    add(...buildWallDressing(this, { width: FLOOR_WIDTH, wallBottom: wallH, seed: floor * 19, keepClear: [UP_EXIT_X, DOWN_EXIT_X] }));
+
+    // Haze sits behind the props, as it does on the live floor (depth 2), and is
+    // the thing that still separates "next floor down" from "the floor after".
+    add(...buildAerialHaze(this, { width: FLOOR_WIDTH, wallBottom: wallH, hazeColor: ambienceFor(floor).color, strength: 0.2 }));
+
+    // Room props, by the same theme renderer. Floor 2 is worker housing and floor
+    // 3 a store room whether the player is standing on them or looking at them.
+    const detail = this.add.graphics();
+    const props: Phaser.GameObjects.GameObject[] = [];
+    for (let r = 0; r < ROOM_COUNT; r++) {
+      drawCorridorRoom({ scene: this, g: detail, floor, roomX: r * ROOM_WIDTH, floorY: wallH, room: r, objects: props });
+    }
+    // The starting floor is the dorm and has no corridor theme, so as a
+    // neighbour it would draw nothing at all. Give it the two pieces of
+    // furniture that make it recognisable from the floor above, plus its lit
+    // windows — the player should be able to look back down at their own room.
+    if (floor === STARTING_FLOOR) {
+      for (let r = 0; r < ROOM_COUNT; r++) {
+        props.push(this.add.image(r * ROOM_WIDTH + ROOM_WIDTH / 2 - 8, 116, 'tile_window').setOrigin(0.5));
+      }
+      props.push(this.add.image(BED_X, wallH + 4, 'furn_bed').setOrigin(0.5, 1));
+      props.push(this.add.image(CRAFT_X, wallH + 4, 'furn_workbench').setOrigin(0.5, 1));
+    }
+    detail.setAlpha(0.68);
+    // Props are tinted rather than alpha-faded. A prop drawn at full colour is
+    // the brightest thing in the frame — a store-room crate in the floor two
+    // down was out-shouting the player's own dorm — and neither a haze nor an
+    // ambient wash touches an image that is painted in wood and brass. A
+    // per-distance tint multiplies those colours down without making the floor
+    // see-through, which is what alpha would do.
+    const dim = distance === 1 ? 0x9dabbd : 0x76828f;
+    const dimObject = (o: Phaser.GameObjects.GameObject): void => {
+      const tintable = o as Phaser.GameObjects.GameObject & { setTint?: (c: number) => void };
+      if (typeof tintable.setTint === 'function') tintable.setTint(dim);
+      // The light-tube rectangles are bright by design and cannot be tinted, so
+      // their fill is swapped for a dimmer warm grey: a neighbour's strip light
+      // should be a hint of a fixture, not the brightest pixel on screen.
+      if (o instanceof Phaser.GameObjects.Rectangle && o.fillColor === PALETTE.lightHot) {
+        o.setFillStyle(0x8a8468, o.fillAlpha);
+      }
+      // A neighbour's flames are hidden outright. Paused on their first frame
+      // they read as a small figure standing in the corridor; left looping they
+      // are ten 30fps animations burning behind the floor the player is on. The
+      // lamp glow underneath survives, so the floor still reads as lit.
+      // Matched on the texture, not on the class: these are created by the fx
+      // helper and are not reliably Sprite instances, so an instanceof test let
+      // every torch through and the neighbour floors kept their full-brightness
+      // flames.
+      const texKey = (o as Phaser.GameObjects.GameObject & { texture?: { key?: string } }).texture?.key;
+      if (texKey === 'torch' || texKey === 'candle' || texKey === 'brazier') {
+        (o as Phaser.GameObjects.GameObject & { setVisible(v: boolean): void }).setVisible(false);
+      }
+    };
+    for (const o of props) dimObject(o);
+    add(...props);
+
+    // The ceiling strip lights belong on top of the props: they are the room's
+    // light source, and they are what tells the eye these floors are habitable
+    // at all rather than sealed. Tinted for the same reason as the props.
+    const strips = buildCeilingLights(this, { width: FLOOR_WIDTH, seed: floor * 13, top: 16 });
+    for (const o of strips) dimObject(o);
+    add(...strips);
+
+    // The room linework goes on last, over the props: the door plates, the mats
+    // and the lamp spill all belong on top of what they belong to, and the
+    // Graphics cannot be tinted, so it is faded instead — its halos were the one
+    // element the ambient wash never touched, and they sat on the floor below as
+    // pale blobs brighter than the rooms they lit.
+    add(detail);
+
+    // The stairwell opening, so the flight arriving from the player's floor has
+    // somewhere to land. Drawn after the props because it is a hole in the
+    // floor, not something standing on it.
+    const stairX = isAbove ? UP_EXIT_X : DOWN_EXIT_X;
+    const g = this.add.graphics();
+    g.fillStyle(PALETTE.ink, 0.85);
+    g.fillRect(stairX - 22, STAIR_START_Y - 10, 44, 10);
+    g.fillStyle(PALETTE.stone, 1);
+    g.fillRect(stairX - 20, STAIR_START_Y - 8, 40, 6);
+    add(g);
+
+    // Anything a room renderer created without handing it back in its object
+    // list is swept up here — the canteen's brazier is started with startFxLoop
+    // and never returned, so it stayed on the scene at full brightness with its
+    // 30fps loop running two floors below the player. Everything new since this
+    // method began, that is not already in the layer, belongs to this floor.
+    for (const o of [...this.children.list]) {
+      if (o === layer || preexisting.has(o)) continue;
+      dimObject(o);
+      layer.add(o);
+    }
+
+    // Aerial perspective by distance, not by the floor's own ambience: a cool
+    // haze that strengthens with distance is what recedes. It goes on top of the
+    // whole floor, props included, so the second neighbour reads as further
+    // away even though it is now fully detailed.
+    add(this.add.rectangle(FLOOR_WIDTH / 2, FLOOR_HEIGHT / 2, FLOOR_WIDTH, FLOOR_HEIGHT, 0x1b2836, 0.2 * distance));
+
+    // And the whole floor is set back a step. Detail alone was not enough: once
+    // the neighbours were properly furnished, a warm canteen one floor down was
+    // rendering more brightly than the cold maintenance floor the player was
+    // standing on, and the eye went to the background.
+    layer.setAlpha(1 - 0.09 * distance);
+    this.floorObjects.push(layer);
   }
 
   private buildContainers(): void {
@@ -1666,13 +2519,14 @@ export class GameScene extends Phaser.Scene {
       // is unchanged either way — hit detection still goes through c.x and
       // INTERACT_DISTANCE.
       this.floorObjects.push(...addContactShadow(this, c.x, y, 44, 2, 0.45));
-      const box = this.add.image(c.x, y - 4, key ?? '').setOrigin(0.5, 1);
+      const box = this.add.image(c.x, y - 4, key ?? '').setOrigin(0.5, 1).setDepth(CONTAINER_DEPTH);
       // The props are ~80px tall now rather than 16-32, so the label has to sit
       // above the prop instead of at a fixed offset from the floor line — at the
       // old spot it would be printed straight across the middle of the crate.
       const label = this.add
-        .text(c.x, y - 4 - box.displayHeight - 8, c.label, { fontFamily: 'monospace', fontSize: '22pxpx', color: hex(TEXT.primary) })
-        .setOrigin(0.5);
+        .text(c.x, y - 4 - box.displayHeight - 8, c.label, { fontFamily: FONT_FAMILY, fontSize: '22px', color: hex(TEXT.primary) })
+        .setOrigin(0.5)
+        .setDepth(LABEL_DEPTH);
       this.containerObjs.set(c.id, { box, label });
       this.floorObjects.push(box, label);
       this.setContainerEmptyVisual(c.id, c.items.length === 0);
@@ -1708,9 +2562,94 @@ export class GameScene extends Phaser.Scene {
 
   private drawBed(): void {
     const y = FLOOR_HEIGHT - 64;
-    const bed = this.add.image(BED_X, y + 4, 'furn_bed').setOrigin(0.5, 1);
-    const bedLabel = this.add.text(BED_X, y + 4 - bed.displayHeight - 8, '床（睡觉）', { fontFamily: 'monospace', fontSize: '22pxpx', color: hex(TEXT.primary) }).setOrigin(0.5);
+    const bed = this.add.image(BED_X, y + 4, 'furn_bed').setOrigin(0.5, 1).setDepth(CONTAINER_DEPTH);
+    const bedLabel = this.add.text(BED_X, y + 4 - bed.displayHeight - 8, '床（睡觉）', { fontFamily: FONT_FAMILY, fontSize: '22px', color: hex(TEXT.primary) }).setOrigin(0.5).setDepth(LABEL_DEPTH);
     this.floorObjects.push(bed, bedLabel);
+  }
+
+  /**
+   * The roommates' bunks: a back row up the wall and smaller, a front row on the
+   * floor line, with a blanketed body in every one.
+   *
+   * The bodies are the sprite, not a pose: no character sheet in this kit has a
+   * lying frame (the walk sheets are standing side views, and rotating one would
+   * resample it), so `env-bunk-sleeper` — mattress, blanket, a head and a lump
+   * under the cover — is what reads as "someone is in it". A "Z z" drifting above
+   * each one finishes the sentence and tells the player, at a glance, that this
+   * floor is full of people rather than furniture.
+   *
+   * `interactive` is what puts the bunks in `bunkObjs`, i.e. makes them something
+   * to bend over. Only the floor the player is standing on gets that; the
+   * neighbours drawn above and below are scenery.
+   */
+  private drawDormBeds(floor: number, front: readonly number[], back: readonly number[], interactive = false): void {
+    const drawBedAt = (x: number, inBackRow: boolean, index: number): void => {
+      // A bunk that has been broken up does not come back — the record lives in
+      // the save (`bunkgone:`), so it survives leaving the floor and reloading.
+      if (interactive && isBunkDismantled(getGame(), floor, `dorm_bed_${floor}_${x}`)) return;
+
+      // The back row is scenery, never a hot zone. It stands above the walkable
+      // line (BUNK_BACK_Y) and is drawn at 0.72 scale against the wall, so a
+      // search prompt for it would be a prompt for a bed the player cannot
+      // actually reach — and the one at x=640 sits directly over the spawn,
+      // which would take the foot bar on frame one. `interactive` therefore
+      // only ever registers the front row; the back row still has to honour
+      // `isBunkDismantled` so a broken bed does not leave its wall bunk behind.
+      const reachable = interactive && !inBackRow;
+
+      if (inBackRow) {
+        // A dismantled front-row bed takes its back-row counterpart with it:
+        // the player broke the frame, and half a bunk hanging on the wall reads
+        // as a rendering bug rather than as salvage.
+        if (interactive && isBunkDismantled(getGame(), floor, `dorm_bed_${floor}_${x + 32}`)) return;
+        const bed = this.add
+          .image(x, BUNK_BACK_Y, BUNK_SLEEPER_KEY)
+          .setOrigin(0.5, 1)
+          .setScale(BUNK_BACK_SCALE)
+          .setDepth(2);
+        const z = this.add
+          .text(x + 26, BUNK_BACK_Y - 28, 'Z z', { fontFamily: FONT_FAMILY, fontSize: '14px', color: hex(TEXT.disabledDeep) })
+          .setOrigin(0.5)
+          .setDepth(3);
+        this.floorObjects.push(bed, z);
+        this.dormSleepers.push({ obj: z, baseY: z.y, phase: 3.4 + index * 1.3 });
+        return;
+      }
+
+      const bed = this.add.image(x, BUNK_FRONT_Y, BUNK_SLEEPER_KEY).setOrigin(0.5, 1).setDepth(4);
+      const shadow = addContactShadow(this, x + 28, BUNK_FRONT_Y + 2, 52, 2, 0.35);
+      // The label and the Z are placed against the bed's own top edge, not
+      // against a fixed offset from the floor line: a taller sprite pushed a
+      // fixed offset straight up into the sleeper's head.
+      const label = this.add
+        .text(x, BUNK_FRONT_Y - 62, '室友', { fontFamily: FONT_FAMILY, fontSize: '17px', color: hex(TEXT.dim) })
+        .setOrigin(0.5)
+        .setDepth(3);
+      const z = this.add
+        .text(x + 30, BUNK_FRONT_Y - 50, 'Z z', { fontFamily: FONT_FAMILY, fontSize: '15px', color: hex(TEXT.dim) })
+        .setOrigin(0.5)
+        .setDepth(3);
+      this.floorObjects.push(bed, ...shadow, label, z);
+      this.dormSleepers.push({ obj: z, baseY: z.y, phase: index * 1.7 });
+      if (reachable) this.bunkObjs.set(`dorm_bed_${floor}_${x}`, { x, own: false, objects: [bed, ...shadow, label, z] });
+    };
+
+    // Back row first so the front row overlaps it — that overlap is what makes
+    // the two rows read as depth instead of as two lines of sprites.
+    back.forEach((x, i) => drawBedAt(x, true, i));
+    front.forEach((x, i) => drawBedAt(x, false, i));
+  }
+
+  /**
+   * Breathing for the "Z z" marks. Each has its own phase so the room does not
+   * pulse in unison, which reads as a screensaver rather than as sleeping people.
+   */
+  private updateDormSleepers(time: number): void {
+    for (const s of this.dormSleepers) {
+      if (!s.obj.active) continue;
+      s.obj.y = s.baseY - Math.sin(time / 900 + s.phase) * 3;
+      s.obj.setAlpha(0.55 + Math.sin(time / 700 + s.phase) * 0.3);
+    }
   }
 
   // ── HUD & inventory UI ─────────────────────────────────────────────────
@@ -1720,7 +2659,17 @@ export class GameScene extends Phaser.Scene {
     // run's HUD objects would both double up on screen and throw on the first
     // setText/setColor (a stale Text's glTexture is null). Destroy and reset
     // everything this method owns before rebuilding.
+    for (const object of this.touchControls) object.destroy();
+    this.touchControls = [];
+    this.touchDirectionPointers.clear();
+    this.input.off(Phaser.Input.Events.POINTER_UP, this.releaseTouchDirection, this);
+    this.input.off(Phaser.Input.Events.POINTER_UP_OUTSIDE, this.releaseTouchDirection, this);
     this.statLabels = [];
+    this.statValues = [];
+    this.statBarLayout = [];
+    this.lastGoalKey = '';
+    this.environmentText?.destroy();
+    this.environmentText = undefined;
     this.goalText?.destroy();
     this.goalText = undefined;
     this.scoreText?.destroy();
@@ -1732,91 +2681,115 @@ export class GameScene extends Phaser.Scene {
     this.goldText?.destroy();
     this.goldText = undefined;
 
-    // ── the top bar ─────────────────────────────────────────────────────────
-    // OVERHAUL UI: the HUD used to be five text chips with their own
-    // background colours scattered at the screen corners, which is what made the
-    // game read as a prototype. It is now one bar on the shared grid: floor
-    // badge, clock, four segmented stat bars, gold, score — each in its own
-    // column, all baseline-aligned.
-    this.add.rectangle(0, 0, DESIGN_WIDTH, HUD_BAR_H, UI.surface).setOrigin(0, 0).setAlpha(0.9).setScrollFactor(0).setDepth(100);
-    const topLine = this.add.graphics().setScrollFactor(0).setDepth(101);
-    topLine.fillStyle(UI.line, 0.9);
-    topLine.fillRect(0, HUD_BAR_H - 1, DESIGN_WIDTH, 1);
+    // A fixed screen-space instrument strip, then two independent context rows.
+    // The world's existing palette stays intact; generous gutters separate
+    // survival, location and money so none of them borrow another field's space.
+    const hud = HUD_LAYOUT;
+    const mobile = this.portraitMode;
+    const width = mobile ? this.portraitWidth : DESIGN_WIDTH;
+    const topHeight = mobile ? 108 : hud.topHeight;
+    const contextBottom = mobile ? 166 : hud.contextBottom;
+    this.hudContextBottom = contextBottom;
+    this.add.rectangle(0, 0, width, topHeight, UI.surface).setOrigin(0).setAlpha(0.98).setScrollFactor(0).setDepth(100);
+    this.add.rectangle(0, topHeight, width, contextBottom - topHeight, UI.surface).setOrigin(0).setAlpha(0.94).setScrollFactor(0).setDepth(100);
+    const chrome = this.add.graphics().setName('hud-chrome').setScrollFactor(0).setDepth(101);
+    const instrumentPlate = (x: number, y: number, w: number, h: number, signal: number): void => {
+      const left = Math.round(x);
+      const top = Math.round(y);
+      const plateWidth = Math.round(w);
+      const plateHeight = Math.round(h);
+      chrome.fillStyle(UI.surfaceRaised, mobile ? 0.24 : 0.18);
+      chrome.fillRect(left, top, plateWidth, plateHeight);
+      chrome.lineStyle(1, UI.line, 0.46);
+      chrome.strokeRect(left + 0.5, top + 0.5, plateWidth - 1, plateHeight - 1);
+      chrome.fillStyle(signal, 0.9);
+      chrome.fillRect(left + 1, top + 1, Math.min(20, plateWidth - 2), 2);
+      chrome.fillRect(left + 1, top + 1, 2, Math.max(6, plateHeight - 2));
+      chrome.fillStyle(UI.line, 0.65);
+      chrome.fillRect(left + plateWidth - 5, top + 4, 2, 2);
+      chrome.fillRect(left + 4, top + plateHeight - 6, 2, 2);
+    };
+    if (mobile) {
+      instrumentPlate(8, 2, 140, 34, UI.accent);
+      instrumentPlate(width - 116, 2, 108, 34, UI.good);
+      const columnWidth = Math.floor((width - 24) / 2);
+      STAT_BARS.forEach((stat, i) => {
+        const groupX = 12 + (i % 2) * columnWidth;
+        const rowY = i < 2 ? 40 : 69;
+        instrumentPlate(groupX - 4, rowY - 2, columnWidth - 2, 28, STAT_COLORS[stat.key] ?? UI.good);
+      });
+    } else {
+      instrumentPlate(12, 8, 168, 48, UI.accent);
+      STAT_BARS.forEach((stat, i) => {
+        instrumentPlate(hud.statX + i * hud.statPitch - 8, 8, hud.statWidth + 20, 48, STAT_COLORS[stat.key] ?? UI.good);
+      });
+      instrumentPlate(1012, 8, width - 1024, 48, UI.good);
+    }
+    chrome.lineStyle(1, UI.line, 0.85);
+    if (!mobile) for (const x of [196, 1000]) chrome.lineBetween(x, 14, x, hud.topHeight - 14);
+    chrome.lineBetween(mobile ? 8 : 16, topHeight - 1, width - (mobile ? 8 : 16), topHeight - 1);
+    chrome.lineBetween(mobile ? 8 : 16, contextBottom - 1, width - (mobile ? 8 : 16), contextBottom - 1);
+    chrome.fillStyle(UI.accent, 1);
+    chrome.fillRect(0, 0, 4, topHeight);
+    chrome.fillStyle(UI.accent, 0.9);
+    chrome.fillRect(mobile ? 5 : 10, mobile ? 114 : hud.goalY + 3, 2, mobile ? 14 : 18);
+    chrome.fillStyle(UI.good, 0.9);
+    chrome.fillRect(mobile ? 5 : 10, mobile ? 139 : hud.environmentY + 3, 2, mobile ? 14 : 18);
 
-    // Floor badge: the one number that is always the answer to "where am I".
-    this.floorBadge = this.add
-      .text(8, HUD_BAR_H / 2, '1F', { fontFamily: 'monospace', fontSize: `${TYPE.title}px`, color: hex(PALETTE.ink) })
-      .setOrigin(0, 0.5).setScrollFactor(0).setDepth(103);
-    this.add
-      .rectangle(6, HUD_BAR_H / 2, 26, 15, UI.accent)
-      .setOrigin(0, 0.5).setScrollFactor(0).setDepth(102);
-
-    this.clockText = this.add
-      .text(38, HUD_BAR_H / 2, '', { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(TEXT.primary) })
-      .setOrigin(0, 0.5).setScrollFactor(0).setDepth(103);
+    this.floorBadge = this.add.text(mobile ? 12 : 20, mobile ? 8 : 6, '', { fontFamily: FONT_FAMILY, fontSize: `${mobile ? 14 : TYPE.body}px`, color: hex(PALETTE.lightHigh) })
+      .setName('hud-floor').setScrollFactor(0).setDepth(103);
+    this.clockText = this.add.text(mobile ? 72 : 20, mobile ? 9 : 38, '', { fontFamily: FONT_FAMILY, fontSize: `${mobile ? 12 : TYPE.caption}px`, color: hex(TEXT.primary) })
+      .setName('hud-clock').setScrollFactor(0).setDepth(103);
     this.refreshClock();
 
-    // The four survival bars, drawn by one Graphics.
-    this.barsGfx = this.add.graphics().setScrollFactor(0).setDepth(103);
-    STAT_BARS.forEach((s, i) => {
-      const col = 0 + i;
-      void col;
-      this.statLabels.push(
-        this.add
-          .text(HUD_STAT_X + i * HUD_STAT_PITCH, HUD_BAR_H / 2, s.label, { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(TEXT.primary) })
-          .setOrigin(0, 0.5).setScrollFactor(0).setDepth(103),
-      );
+    this.barsGfx = this.add.graphics().setName('hud-stat-bars').setScrollFactor(0).setDepth(103);
+    STAT_BARS.forEach((stat, i) => {
+      const mobileColumnWidth = Math.floor((width - 24) / 2);
+      const groupX = mobile ? 12 + (i % 2) * mobileColumnWidth : hud.statX + i * hud.statPitch;
+      const rowY = mobile ? (i < 2 ? 40 : 69) : 10;
+      const valueX = mobile ? groupX + mobileColumnWidth - 4 : groupX + hud.statWidth;
+      const fontSize = mobile ? '14px' : `${TYPE.caption}px`;
+      this.statBarLayout.push({ x: mobile ? groupX + 40 : groupX, y: mobile ? rowY + 18 : 40, width: mobile ? 56 : hud.statWidth });
+      this.statLabels.push(this.add.text(groupX, rowY, stat.label, { fontFamily: FONT_FAMILY, fontSize, color: hex(TEXT.primary) })
+        .setName(`hud-stat-${stat.key}`).setScrollFactor(0).setDepth(103));
+      this.statValues.push(this.add.text(valueX, rowY, '', { fontFamily: FONT_FAMILY, fontSize, color: hex(TEXT.primary) })
+        .setOrigin(1, 0).setName(`hud-value-${stat.key}`).setScrollFactor(0).setDepth(103));
     });
     this.refreshStats();
 
-    // Gold and score, right-aligned in their own columns.
-    this.goldText = this.add
-      .text(DESIGN_WIDTH - 8, HUD_BAR_H / 2, '', { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(PALETTE.lightHigh) })
-      .setOrigin(1, 0.5).setScrollFactor(0).setDepth(103);
-    this.scoreText = this.add
-      .text(DESIGN_WIDTH - 62, HUD_BAR_H / 2, '', { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(TEXT.highlight) })
-      .setOrigin(1, 0.5).setScrollFactor(0).setDepth(103);
+    this.goldText = this.add.text(width - (mobile ? 12 : 20), mobile ? 2 : 6, '', { fontFamily: FONT_FAMILY, fontSize: `${mobile ? 14 : TYPE.caption}px`, color: hex(PALETTE.lightHigh) })
+      .setOrigin(1, 0).setName('hud-gold').setScrollFactor(0).setDepth(103);
+    this.scoreText = this.add.text(width - (mobile ? 12 : 20), mobile ? 19 : 34, '', { fontFamily: FONT_FAMILY, fontSize: `${mobile ? 14 : TYPE.caption}px`, color: hex(TEXT.highlight) })
+      .setOrigin(1, 0).setName('hud-score').setScrollFactor(0).setDepth(103);
 
-    // The daily objective gets its own slim line under the bar: it is the
-    // answer to "what am I doing today", so it should not be a corner chip.
-    // The floor's environment rides the same line — it is the other half of that
-    // answer, and putting it anywhere else made the five floors read as five
-    // colour schemes.
-    const goalY = HUD_BAR_H + 8;
-    this.goalText = this.add
-      .text(8, goalY, '', { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(PALETTE.lightHigh) })
-      .setOrigin(0, 0.5).setScrollFactor(0).setDepth(HUD_FEEDBACK_DEPTH);
+    this.goalText = this.add.text(mobile ? 12 : 20, mobile ? 112 : hud.goalY, '', { fontFamily: FONT_FAMILY, fontSize: `${mobile ? 14 : TYPE.caption}px`, color: hex(PALETTE.lightHigh) })
+      .setName('hud-goal').setScrollFactor(0).setDepth(HUD_FEEDBACK_DEPTH);
+    this.environmentText = this.add.text(mobile ? 12 : 20, mobile ? 137 : hud.environmentY, '', { fontFamily: FONT_FAMILY, fontSize: `${mobile ? 14 : TYPE.caption}px`, color: hex(TEXT.secondary) })
+      .setName('hud-environment').setScrollFactor(0).setDepth(HUD_FEEDBACK_DEPTH);
 
-    this.environmentText = this.add
-      .text(DESIGN_WIDTH - 8, goalY, '', { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(PALETTE.dust) })
-      .setOrigin(1, 0.5).setScrollFactor(0).setDepth(HUD_FEEDBACK_DEPTH);
-
-    // Centred on the CAMERA viewport, not the floor: FLOOR_WIDTH is the 1280px
-    // world, but a scrollFactor-0 object is positioned in screen space, so
-    // FLOOR_WIDTH/2 (=640) sat half outside the 640px canvas.
-    this.feedbackText = this.add
-      .text(DESIGN_WIDTH / 2, HUD_BAR_H + 26, '', { fontFamily: 'monospace', fontSize: `${TYPE.body}px`, color: hex(PALETTE.lightHigh), backgroundColor: '#0b0f12cc', padding: { x: 6, y: 3 } })
-      .setOrigin(0.5).setScrollFactor(0).setDepth(HUD_FEEDBACK_DEPTH);
-
-    // Red rather than amber: this is a standing blocker, not news. It sits below
-    // the flash so both can be on screen at once without overlapping.
-    this.bagFullText = this.add
-      .text(
-        DESIGN_WIDTH / 2,
-        HUD_BAR_H + 46,
-        `背包已满 · 使用、制作或交易腾出格子，否则搜刮会留在原处；能叠进已有堆的物品仍可拾取`,
-        { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(TEXT.warn), backgroundColor: '#0b0f12cc', padding: { x: 6, y: 3 } },
-      )
-      .setOrigin(0.5).setScrollFactor(0).setDepth(HUD_FEEDBACK_DEPTH).setVisible(false);
+    // Feedback has a dedicated lower lane. It remains above modal panels but
+    // can never collide with the daily objective or the permanent environment.
+    this.feedbackText = this.add.text(20, hud.feedbackY, '', {
+      fontFamily: FONT_FAMILY, fontSize: `${TYPE.body}px`, color: hex(PALETTE.lightHigh),
+      backgroundColor: '#0b0f12ee', padding: { x: 8, y: 5 }, wordWrap: { width: width - (mobile ? 24 : 64) },
+    }).setPosition(mobile ? 12 : 20, mobile ? 510 : hud.feedbackY).setName('hud-feedback').setScrollFactor(0).setDepth(HUD_FEEDBACK_DEPTH);
+    this.bagFullText = this.add.text(mobile ? 12 : 20, mobile ? 624 : hud.bagY,
+      '背包已满 · 使用、制作或交易腾出格子，否则搜刮会留在原处；能叠进已有堆的物品仍可拾取',
+      { fontFamily: FONT_FAMILY, fontSize: `${mobile ? 13 : TYPE.caption}px`, color: hex(TEXT.warn), backgroundColor: '#0b0f12ee', padding: { x: 8, y: 3 }, wordWrap: { width: width - (mobile ? 24 : 64) } },
+    ).setName('hud-bag-full').setScrollFactor(0).setDepth(HUD_FEEDBACK_DEPTH).setVisible(false);
 
     // ── the foot bar ────────────────────────────────────────────────────────
-    this.add.rectangle(0, DESIGN_HEIGHT - HUD_FOOT_H, DESIGN_WIDTH, HUD_FOOT_H, UI.surface).setOrigin(0, 0).setAlpha(0.88).setScrollFactor(0).setDepth(100);
+    this.add.rectangle(0, DESIGN_HEIGHT - HUD_FOOT_H, width, HUD_FOOT_H, UI.surface).setOrigin(0, 0).setAlpha(0.88).setScrollFactor(0).setDepth(100);
     const footLine = this.add.graphics().setScrollFactor(0).setDepth(101);
     footLine.fillStyle(UI.line, 0.9);
-    footLine.fillRect(0, DESIGN_HEIGHT - HUD_FOOT_H, DESIGN_WIDTH, 1);
+    footLine.fillRect(0, DESIGN_HEIGHT - HUD_FOOT_H, width, 1);
     this.hintText = this.add
-      .text(8, DESIGN_HEIGHT - HUD_FOOT_H / 2, 'A/D 移动 · E 交互 · I 背包 · C 制作 · M 地图 · ESC 菜单', { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(TEXT.highlight) })
-      .setOrigin(0, 0.5).setScrollFactor(0).setDepth(HUD_FEEDBACK_DEPTH);
+      .text(mobile ? width / 2 : 8, mobile ? DESIGN_HEIGHT - HUD_FOOT_H - 14 : DESIGN_HEIGHT - HUD_FOOT_H / 2, mobile ? '' : 'A/D 移动 · E 交互 · I 背包 · C 制作 · M 地图 · Q 切换武器外观（仅视觉） · ESC 菜单', {
+        fontFamily: FONT_FAMILY, fontSize: `${mobile ? 12 : TYPE.caption}px`, color: hex(TEXT.highlight),
+        ...(mobile ? { backgroundColor: '#0b0f12dd', padding: { x: 6, y: 3 }, wordWrap: { width: width - 24 } } : {}),
+      })
+      .setOrigin(mobile ? 0.5 : 0, 0.5).setName('hud-hint').setScrollFactor(0).setDepth(HUD_FEEDBACK_DEPTH);
+    if (mobile) this.hintText.setVisible(false);
 
     // The low-HP vignette: pure red wash whose alpha is the pulse function's
     // output. Created invisible; update() drives it every frame.
@@ -1848,10 +2821,79 @@ export class GameScene extends Phaser.Scene {
       band(0, inset, DESIGN_WIDTH, T, weight); // top
       band(0, DESIGN_HEIGHT - inset - T, DESIGN_WIDTH, T, weight); // bottom
       band(inset, 0, T, DESIGN_HEIGHT, weight); // left
-      band(DESIGN_WIDTH - inset - T, 0, T, DESIGN_HEIGHT, weight); // right
+      band(width - inset - T, 0, T, DESIGN_HEIGHT, weight); // right
     }
     this.lastStats = '';
     this.refreshGoalHud();
+    if (mobile) this.buildTouchControls(width);
+  }
+
+  private buildTouchControls(width: number): void {
+    const depth = HUD_FEEDBACK_DEPTH + 5;
+    const buttonY = DESIGN_HEIGHT - 25;
+    const addButton = (
+      x: number,
+      buttonWidth: number,
+      label: string,
+      fontSize: number,
+      onDown: (pointer: Phaser.Input.Pointer) => void,
+    ): void => {
+      const background = this.add.rectangle(x, buttonY, buttonWidth, 42, UI.surfaceRaised)
+        .setStrokeStyle(2, UI.line)
+        .setAlpha(0.96)
+        .setScrollFactor(0)
+        .setDepth(depth)
+        .setInteractive({ useHandCursor: true });
+      background.on('pointerdown', onDown);
+      const text = this.add.text(x, buttonY, label, {
+        fontFamily: FONT_FAMILY,
+        fontSize: `${fontSize}px`,
+        color: hex(PALETTE.lightHigh),
+      }).setOrigin(0.5).setScrollFactor(0).setDepth(depth + 1);
+      this.touchControls.push(background, text);
+    };
+
+    addButton(28, 44, '◀', 22, (pointer) => {
+      if (this.canMoveWithTouchControls()) this.touchDirectionPointers.set(pointer.id, 'left');
+    });
+    addButton(78, 44, '▶', 22, (pointer) => {
+      if (this.canMoveWithTouchControls()) this.touchDirectionPointers.set(pointer.id, 'right');
+    });
+    addButton(128, 44, 'I', 18, () => {
+      if (this.canUseTouchControls()) this.guard('i', this.onToggleInventory);
+    });
+    addButton(178, 44, 'C', 18, () => {
+      if (this.canUseTouchControls()) this.guard('c', this.onToggleCrafting);
+    });
+    addButton(width - 38, 68, 'E', 18, () => {
+      if (this.canUseTouchControls()) this.guard('e', this.onInteract);
+    });
+    this.input.on(Phaser.Input.Events.POINTER_UP, this.releaseTouchDirection, this);
+    this.input.on(Phaser.Input.Events.POINTER_UP_OUTSIDE, this.releaseTouchDirection, this);
+    this.game.canvas.addEventListener('pointercancel', this.clearTouchDirections);
+    window.addEventListener('blur', this.clearTouchDirections);
+    document.addEventListener('visibilitychange', this.clearTouchDirections);
+  }
+
+  private canUseTouchControls(): boolean {
+    return this.portraitMode && !this.stairClimb;
+  }
+
+  private canMoveWithTouchControls(): boolean {
+    return this.canUseTouchControls() &&
+      !this.inventoryOpen && !this.craftingOpen && !this.dialogueOpen && !this.pauseOpen &&
+      !this.encounterOpen && !this.shelterOpen;
+  }
+
+  private releaseTouchDirection(pointer: Phaser.Input.Pointer): void {
+    this.touchDirectionPointers.delete(pointer.id);
+  }
+
+  private refreshTouchControlVisibility(): void {
+    if (this.touchControls.length === 0) return;
+    const visible = this.canUseTouchControls();
+    for (const object of this.touchControls) object.setVisible(visible);
+    if (!this.canMoveWithTouchControls()) this.touchDirectionPointers.clear();
   }
 
   // OVERHAUL: the day's objective (rolled lazily on first read of the day) and
@@ -1872,24 +2914,64 @@ export class GameScene extends Phaser.Scene {
     const key = `${goal?.day ?? 0}|${goal?.kind ?? ''}|${goal?.target ?? 0}|${String(done)}|${stress}`;
     if (key !== this.lastGoalKey) {
       this.lastGoalKey = key;
-      this.goalText.setText(`目标 ${label}${done ? ' ✓' : ''} · 压力 ${stress}`);
+      const compactGoal = goal
+        ? goal.kind === 'water' ? `净水×${goal.target}`
+          : goal.kind === 'containers' ? `搜刮×${goal.target}`
+            : goal.kind === 'upgrade' ? `升级×${goal.target}`
+              : `到${goal.target}层`
+        : '';
+      this.goalText.setText(this.portraitMode
+        ? `主线100000层 · 今日${compactGoal}${done ? '✓' : ''} · 压${stress}`
+        : `主线：抵达第 100000 层 · 今日目标 ${label}${done ? ' ✓' : ''} · 压力 ${stress}`);
       this.goalText.setColor(done ? hex(TEXT.highlight) : hex(PALETTE.lightHigh));
     }
-    this.scoreText.setText(`${runScore(state)}分`);
-    this.goldText?.setText(`${state.player.gold}金`);
+    this.scoreText.setText(`分数 ${runScore(state)}`);
+    this.goldText?.setText(`金币 ${state.player.gold}`);
+    this.scoreText.setFontSize(this.portraitMode ? 14 : TYPE.caption);
+    if (this.scoreText.width > (this.portraitMode ? 120 : 240)) this.scoreText.setFontSize(this.portraitMode ? 12 : 18);
+    if (this.goldText) {
+      this.goldText.setFontSize(this.portraitMode ? 14 : TYPE.caption);
+      if (this.goldText.width > (this.portraitMode ? 120 : 240)) this.goldText.setFontSize(this.portraitMode ? 12 : 18);
+    }
+    this.goalText.setFontSize(this.portraitMode ? 12 : TYPE.caption);
+    this.fitHudLine(this.goalText, this.portraitMode ? this.portraitWidth - 24 : 1240);
+  }
+
+  /** Preserve legible type; shorten only exceptional overlong HUD strings. */
+  private fitHudLine(text: Phaser.GameObjects.Text, width: number): void {
+    if (text.width <= width) return;
+    const characters = Array.from(text.text);
+    while (characters.length > 1 && text.width > width) {
+      characters.pop();
+      text.setText(`${characters.join('')}…`);
+    }
+  }
+
+  /** Keep touch-mode context above the buttons, and omit desktop-only key legends. */
+  private setInteractionHint(message: string): void {
+    const genericControls = message.startsWith('A/D 或 ←/→');
+    if (this.portraitMode && (genericControls || this.bagFullShown)) {
+      this.hintText.setText('').setVisible(false);
+      return;
+    }
+    this.hintText.setText(message).setVisible(true);
+    if (this.portraitMode) this.fitHudLine(this.hintText, this.portraitWidth - 24);
   }
 
   private refreshClock(): void {
     const s = getGame();
-    const label = `D${s.day} ${formatClock(s.gameMinuteOfDay)}`;
+    const label = hudClockLabel(s.day, s.gameMinuteOfDay);
     if (label !== this.lastClock) {
       this.lastClock = label;
       this.clockText.setText(label);
     }
-    this.floorBadge?.setText(`${s.currentFloor}F`);
+    this.floorBadge?.setText(`第${s.currentFloor}层`);
+    this.fitHudLine(this.clockText, this.portraitMode ? 64 : 164);
   }
 
   private refreshStats(): void {
+    // Transactions can change money while a modal freezes the ordinary tick.
+    this.refreshGoalHud();
     const p = getGame().player;
     const values = [p.hp, p.hunger, p.thirst, p.energy];
     const key = `${values.map((v) => Math.round(v)).join(',')}|${Math.round(p.stress ?? 20)}`;
@@ -1897,15 +2979,16 @@ export class GameScene extends Phaser.Scene {
     this.lastStats = key;
     this.barsGfx.clear();
     values.forEach((v, i) => {
-      const x = HUD_STAT_X + i * HUD_STAT_PITCH + 24;
+      const layout = this.statBarLayout[i] ?? { x: HUD_LAYOUT.statX + i * HUD_LAYOUT.statPitch, y: 40, width: HUD_LAYOUT.statWidth };
       const color = STAT_COLORS[STAT_BARS[i].key] ?? UI.good;
-      drawStatBar(this.barsGfx, x, HUD_BAR_H / 2 - 2, HUD_STAT_BAR_W, 4, v / 100, color);
+      drawStatBar(this.barsGfx, layout.x, layout.y, layout.width, this.portraitMode ? 6 : 8, v / 100, color);
+      this.statValues[i]?.setText(String(Math.round(v)));
     });
     // The most urgent bar's label turns red, so the critical slot is findable
     // without reading four numbers.
     const urgent = mostUrgentStat(getGame().player);
     this.statLabels.forEach((t, i) => t.setColor(STAT_BARS[i].key === urgent ? hex(TEXT.warn) : hex(TEXT.secondary)));
-    this.refreshGoalHud();
+    this.statValues.forEach((t, i) => t.setColor(STAT_BARS[i].key === urgent ? hex(TEXT.warn) : hex(TEXT.primary)));
   }
 
   /**
@@ -1932,8 +3015,11 @@ export class GameScene extends Phaser.Scene {
     // being chilly, and this line is the only place either is stated.
     const ill = ailmentLabel(state);
     const envPart = ill ? `${ill} · ${environmentLabel(state.currentFloor)}` : environmentLabel(state.currentFloor);
-    this.environmentText.setText(`${TEMP_LABEL} ${Math.round(temp)} ${mood} · ${envPart}`);
-    this.environmentText.setColor(temp <= COLD_THRESHOLD || ill !== '' ? hex(TEXT.warn) : hex(PALETTE.dust));
+    this.environmentText.setText(this.portraitMode
+      ? `体温${Math.round(temp)} ${mood} · ${envPart}`
+      : `${TEMP_LABEL} ${Math.round(temp)} ${mood} · ${envPart}`);
+    this.environmentText.setColor(temp <= COLD_THRESHOLD || ill !== '' ? hex(TEXT.warn) : hex(TEXT.secondary));
+    this.fitHudLine(this.environmentText, this.portraitMode ? this.portraitWidth - 24 : 1240);
   }
 
   private buildInventoryPanel(): void {
@@ -1943,8 +3029,10 @@ export class GameScene extends Phaser.Scene {
     // on the right: the icons carry the identity, the pane carries the words,
     // and neither one is a wall of text.
     const { width, height } = this.viewSize();
-    const panelW = 440;
-    const panelH = 236;
+    const panelW = this.panelWidthFor(440);
+    // The panel grew 14px because the detail well below grew 20px: the well
+    // carries a three-line body copy and the buttons below it need their air.
+    const panelH = this.portraitMode ? 340 : 250;
     const cx = width / 2;
     const cy = height / 2;
     const left = cx - panelW / 2;
@@ -1955,7 +3043,7 @@ export class GameScene extends Phaser.Scene {
     this.invObjects.push(...buildPanelHeader(this, left, top, panelW, '背包', UI.good, depth + 5));
     this.invObjects.push(
       this.add
-        .text(left + panelW - 10, top + 10, '', { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(TEXT.highlight) })
+        .text(left + panelW - 10, top + 10, '', { fontFamily: FONT_FAMILY, fontSize: `${TYPE.caption}px`, color: hex(TEXT.highlight) })
         .setOrigin(1, 0.5)
         .setDepth(depth + 6),
     );
@@ -1965,10 +3053,11 @@ export class GameScene extends Phaser.Scene {
     // 4 columns x 3 rows of 40px cells: twelve slots, no scrolling, and each
     // cell is big enough for a 2x icon (pixel art upscales cleanly at integer
     // factors, unlike the old 16px icons in a 20px row).
-    const GRID_X = left + 12;
+    const CELL = this.portraitMode ? 32 : 40;
+    const GAP = this.portraitMode ? 4 : 5;
+    const GRID_W = 4 * CELL + 3 * GAP;
+    const GRID_X = this.portraitMode ? cx - GRID_W / 2 : left + 12;
     const GRID_Y = top + 30;
-    const CELL = 40;
-    const GAP = 5;
     this.invCells = [];
     this.invSlotIcons = [];
     this.invSlotTexts = [];
@@ -1978,16 +3067,21 @@ export class GameScene extends Phaser.Scene {
       const x = GRID_X + col * (CELL + GAP);
       const y = GRID_Y + row * (CELL + GAP);
       const cell = this.add.rectangle(x, y, CELL, CELL, 0x080c0f).setOrigin(0, 0).setAlpha(0.6).setDepth(depth + 5);
+      cell.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
+        if (!this.inventoryOpen || !getGame().player.inventory.slots[i]) return;
+        this.invSelected = i;
+        this.refreshInventory();
+      });
       const border = this.add.graphics().setDepth(depth + 6);
       border.lineStyle(1, UI.line, 0.85);
       border.strokeRect(x + 0.5, y + 0.5, CELL - 1, CELL - 1);
       const icon = this.add
         .image(x + CELL / 2, y + CELL / 2, 'blank')
         .setOrigin(0.5)
-        .setScale(2)
+        .setScale(this.portraitMode ? 1.5 : 2)
         .setDepth(depth + 6);
       const badge = this.add
-        .text(x + CELL - 3, y + CELL - 3, '', { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(TEXT.primary), stroke: hex(PALETTE.ink), strokeThickness: 3 })
+        .text(x + CELL - 3, y + CELL - 3, '', { fontFamily: FONT_FAMILY, fontSize: `${TYPE.caption}px`, color: hex(TEXT.primary), stroke: hex(PALETTE.ink), strokeThickness: 3 })
         .setOrigin(1, 1)
         .setDepth(depth + 7);
       this.invCells.push(cell);
@@ -1997,22 +3091,63 @@ export class GameScene extends Phaser.Scene {
     }
 
     // ── the detail pane ─────────────────────────────────────────────────────
-    const DETAIL_X = GRID_X + 4 * (CELL + GAP) + 8;
-    const DETAIL_W = left + panelW - 12 - DETAIL_X;
-    this.invObjects.push(...buildPanelWell(this, DETAIL_X, GRID_Y, DETAIL_W, 3 * (CELL + GAP) - GAP, depth + 5));
+    const DETAIL_X = this.portraitMode ? left + 12 : GRID_X + 4 * (CELL + GAP) + 8;
+    const DETAIL_Y = this.portraitMode ? GRID_Y + 3 * (CELL + GAP) - GAP + 8 : GRID_Y;
+    const DETAIL_W = this.portraitMode ? panelW - 24 : left + panelW - 12 - DETAIL_X;
+    // The detail well is taller than the icon grid. It used to be exactly as
+    // tall as the grid (3 rows of cells), which left no room for a body copy
+    // that wraps: the longest one — "空格子。搜刮、制作或交易都往这里放东西。"
+    // (20 Han characters, 480px at 24px) — needs three lines of 25px once the
+    // wrap is on, and three lines plus a 30px title and a 20px meta line do
+    // not fit in 130px. 150px holds all of it with room to spare.
+    //
+    // Portrait needs its own number: the copy is 13px there (260px natural
+    // width) and the wrap box is 224px, so it wraps to **two** lines of 14px.
+    // 66px held exactly one line, so the second line had nowhere to go and the
+    // whole sentence rode 28px past the well's right edge (measured at
+    // 360×900: body x[32..292] vs well x[24..264]). 80px holds both lines.
+    const DETAIL_H = this.portraitMode ? 80 : 150;
+    this.invObjects.push(...buildPanelWell(this, DETAIL_X, DETAIL_Y, DETAIL_W, DETAIL_H, depth + 5));
+    // Three rows at 8 / 44 / 68. They used to be at 10 / 48 / 76, which only
+    // worked because SimSun's glyphs sit inside a much smaller ink box than the
+    // em size; a pixel face fills the whole em, so the 30px name ran straight
+    // through the 20px meta line and the body through both. The body moved up
+    // because it is now three lines tall instead of one.
     this.invDetailName = this.add
-      .text(DETAIL_X + 8, GRID_Y + 10, '', { fontFamily: 'monospace', fontSize: `${TYPE.title}px`, color: hex(PALETTE.lightHigh) })
+      .text(DETAIL_X + 8, DETAIL_Y + (this.portraitMode ? 5 : 8), '', { fontFamily: FONT_FAMILY, fontSize: `${this.portraitMode ? 16 : TYPE.title}px`, color: hex(PALETTE.lightHigh) })
       .setDepth(depth + 7);
     this.invDetailMeta = this.add
-      .text(DETAIL_X + 8, GRID_Y + 28, '', { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(TEXT.dim) })
+      .text(DETAIL_X + 8, DETAIL_Y + (this.portraitMode ? 26 : 44), '', { fontFamily: FONT_FAMILY, fontSize: `${this.portraitMode ? 13 : TYPE.caption}px`, color: hex(TEXT.dim) })
       .setDepth(depth + 7);
     this.invDetailBody = this.add
-      .text(DETAIL_X + 8, GRID_Y + 46, '', { fontFamily: 'monospace', fontSize: `${TYPE.body}px`, color: hex(TEXT.primary), wordWrap: { width: DETAIL_W - 16 } })
+      .text(DETAIL_X + 8, DETAIL_Y + (this.portraitMode ? 45 : 68), '', {
+        fontFamily: FONT_FAMILY,
+        fontSize: `${this.portraitMode ? 13 : TYPE.body}px`,
+        color: hex(TEXT.primary),
+        // useAdvancedWrap breaks a too-long line **by character**. Phaser's
+        // default wrap only breaks on spaces, and Chinese has none, so the
+        // 20-character empty-slot copy stayed on one 480px line and sailed
+        // 238px past the panel's right edge.
+        //
+        // Portrait needs it too: there the copy is 13px (260px natural width)
+        // against a 224px wrap box, so the default wrap left it on one line
+        // that rode 28px past the well's right edge (measured at 360×900).
+        // The "it already fits" claim was true only for the 4-character effect
+        // text that was measured back then, not for the empty-slot copy.
+        wordWrap: { width: DETAIL_W - 16, useAdvancedWrap: true },
+      })
       .setDepth(depth + 7);
     this.invObjects.push(this.invDetailName, this.invDetailMeta, this.invDetailBody);
 
+    const buttonY = this.portraitMode ? top + panelH - 44 : top + 206;
+    this.invObjects.push(...this.panelMouseButton(cx - 68, buttonY, '使用', () => {
+      if (this.inventoryOpen) this.onUse();
+    }));
+    this.invObjects.push(...this.panelMouseButton(cx + 68, buttonY, '关闭', () => {
+      if (this.inventoryOpen) this.toggleInventory();
+    }));
     const footer = this.add
-      .text(cx, top + panelH - 12, '↑/↓ 选择 · Enter 使用 · I 关闭', { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(PALETTE.clothHigh) })
+      .text(cx, top + panelH - 12, this.portraitMode ? '点选物品 · 点 使用 · I 关闭' : '点击选择 · ↑/↓ 选择 · Enter 使用 · I 关闭', { fontFamily: FONT_FAMILY, fontSize: `${this.portraitMode ? 14 : TYPE.caption}px`, color: hex(PALETTE.clothHigh) })
       .setOrigin(0.5, 0.5)
       .setDepth(depth + 6);
     this.invObjects.push(footer, this.invMarker);
@@ -2031,7 +3166,10 @@ export class GameScene extends Phaser.Scene {
       const stack = slots[i];
       if (stack) {
         // Keyed by item id, never by display name — see itemIconKey().
-        icon.setTexture(itemIconKey(stack.itemId)).setVisible(true);
+        // Loot/pickup refreshes can run while the panel is closed. Keep content
+        // visibility owned by the panel lifecycle instead of exposing orphaned
+        // icons when those refreshes update the slot data.
+        icon.setTexture(itemIconKey(stack.itemId)).setVisible(this.inventoryOpen);
         badge.setText(stack.quantity > 1 ? `${stack.quantity}` : '');
       } else {
         icon.setVisible(false);
@@ -2046,7 +3184,7 @@ export class GameScene extends Phaser.Scene {
 
     const selected = slots[this.invSelected];
     const cell = this.invCells[this.invSelected];
-    this.invMarker.setVisible(selected !== undefined && cell !== undefined);
+    this.invMarker.setVisible(this.inventoryOpen && selected !== undefined && cell !== undefined);
     if (selected && cell) placeMarkerLeftOf(this.invMarker, cell);
 
     if (selected) {
@@ -2075,14 +3213,32 @@ export class GameScene extends Phaser.Scene {
 
   private flash(msg: string): void {
     this.feedbackText.setText(msg);
+    if (this.introFeedbackTimeout !== undefined) window.clearTimeout(this.introFeedbackTimeout);
+    this.introFeedbackTimeout = undefined;
     this.feedbackTimer?.remove(false);
     this.feedbackTimer = this.time.delayedCall(1600, () => this.feedbackText.setText(''));
+  }
+
+  private flashOnWallClock(msg: string): void {
+    this.feedbackTimer?.remove(false);
+    this.feedbackTimer = undefined;
+    if (this.introFeedbackTimeout !== undefined) window.clearTimeout(this.introFeedbackTimeout);
+    this.feedbackText.setText(msg);
+    // The first-floor tutorial is real-time guidance; Phaser's fixed-step timer
+    // stretches under a throttled renderer because it advances one frame per update.
+    this.introFeedbackTimeout = window.setTimeout(() => {
+      this.introFeedbackTimeout = undefined;
+      this.feedbackText.setText('');
+    }, 1600);
   }
 
   private applyNightLighting(): void {
     const state = getGame();
     const night = nightOverlayAlpha(state);
     this.nightOverlay.setAlpha(night);
+    // The tint carries its own low alpha in the texture; scaling the layer by
+    // `night` keeps it in step with the darkening without changing the art.
+    if (this.nightTint) this.nightTint.setAlpha(night);
     if (this.playerLight) {
       // Full strength at the darkest setting, off in daylight. Kept below the
       // lamp upgrade's brightness so crafting a lamp still visibly pays.
@@ -2154,9 +3310,9 @@ export class GameScene extends Phaser.Scene {
 
   private drawWorkbench(): void {
     const y = FLOOR_HEIGHT - 64;
-    const bench = this.add.image(CRAFT_X, y + 4, 'furn_workbench').setOrigin(0.5, 1);
-    const benchLabel = this.add.text(CRAFT_X, y + 4 - bench.displayHeight - 8, '工作台', { fontFamily: 'monospace', fontSize: '22pxpx', color: hex(TEXT.primary) }).setOrigin(0.5);
-    this.upgradeBoard = this.add.text(CRAFT_X, y + 34, '', { fontFamily: 'monospace', fontSize: '22pxpx', color: hex(PALETTE.clothHigh) }).setOrigin(0.5);
+    const bench = this.add.image(CRAFT_X, y + 4, 'furn_workbench').setOrigin(0.5, 1).setDepth(CONTAINER_DEPTH);
+    const benchLabel = this.add.text(CRAFT_X, y + 4 - bench.displayHeight - 8, '工作台', { fontFamily: FONT_FAMILY, fontSize: '22px', color: hex(TEXT.primary) }).setOrigin(0.5).setDepth(LABEL_DEPTH);
+    this.upgradeBoard = this.add.text(CRAFT_X, y + 34, '', { fontFamily: FONT_FAMILY, fontSize: '22px', color: hex(PALETTE.clothHigh) }).setOrigin(0.5).setDepth(LABEL_DEPTH);
     this.floorObjects.push(bench, benchLabel, this.upgradeBoard);
     this.refreshUpgradeBoard();
   }
@@ -2167,9 +3323,21 @@ export class GameScene extends Phaser.Scene {
     this.upgradeBoard.setText(built.length > 0 ? `已建：${built.join('、')}` : '');
   }
 
+  /** A separate action button prevents selecting an item from consuming it. */
+  private panelMouseButton(x: number, y: number, label: string, action: () => void, width = 116): PanelObject[] {
+    const button = this.add.rectangle(x, y, width, 28, UI.surfaceRaised)
+      .setStrokeStyle(1, UI.line)
+      .setInteractive({ useHandCursor: true })
+      .on('pointerdown', action);
+    const text = this.add.text(x, y, label, {
+      fontFamily: FONT_FAMILY, fontSize: `${TYPE.caption}px`, color: hex(TEXT.primary),
+    }).setOrigin(0.5);
+    return [button, text];
+  }
+
   private buildCraftPanel(): void {
     const { width, height } = this.viewSize();
-    const panelW = 460;
+    const panelW = this.panelWidthFor(460);
     const panelH = 300;
     const cx = width / 2;
     const cy = height / 2;
@@ -2179,7 +3347,7 @@ export class GameScene extends Phaser.Scene {
     this.craftObjects.push(...buildPanel(this, cx, cy, panelW, panelH, 'yellow', PANEL_DEPTH.game.craft));
     // OVERHAUL UI: header strip instead of a centred title floating on a slab.
     this.craftObjects.push(...buildPanelHeader(this, left, top, panelW, '工作台 · 制作', UI.accent, PANEL_DEPTH.game.craft + 5));
-    const title = this.add.text(cx, top + 18, '', { fontFamily: 'monospace', fontSize: '32pxpx', color: hex(PALETTE.lightHigh) }).setOrigin(0.5);
+    const title = this.add.text(cx, top + 18, '', { fontFamily: FONT_FAMILY, fontSize: '32px', color: hex(PALETTE.lightHigh) }).setOrigin(0.5);
     this.craftObjects.push(title);
 
     // OVERHAUL UI: row bands + a status column.
@@ -2192,12 +3360,24 @@ export class GameScene extends Phaser.Scene {
     for (let i = 0; i < 4; i++) {
       const rowY = top + 30 + i * CRAFT_ROW_PITCH;
       const band = this.add.rectangle(left + 8, rowY, panelW - 16, CRAFT_ROW_PITCH - 2, UI.surfaceRaised).setOrigin(0, 0).setAlpha(0.34).setDepth(PANEL_DEPTH.game.craft + 5);
-      const name = this.add.text(left + 18, rowY + 9, '', { fontFamily: 'monospace', fontSize: `${TYPE.body}px`, color: hex(TEXT.primary) }).setOrigin(0, 0.5).setDepth(PANEL_DEPTH.game.craft + 6);
-      const status = this.add.text(left + panelW - 16, rowY + 9, '', { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(TEXT.highlight) }).setOrigin(1, 0.5).setDepth(PANEL_DEPTH.game.craft + 6);
-      this.craftRows.push({ band, name, status });
-      this.craftObjects.push(band, name, status);
+      band.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
+        if (!this.craftingOpen || !this.craftEntries()[i]) return;
+        this.craftSelected = i;
+        this.refreshCraft();
+      });
+      const name = this.add.text(left + 18, rowY + 11, '', { fontFamily: FONT_FAMILY, fontSize: `${TYPE.body}px`, color: hex(TEXT.primary) }).setOrigin(0, 0.5).setDepth(PANEL_DEPTH.game.craft + 6);
+      const cost = this.add.text(left + 18, rowY + 35, '', { fontFamily: FONT_FAMILY, fontSize: `${TYPE.caption}px`, color: hex(TEXT.dim) }).setOrigin(0, 0.5).setDepth(PANEL_DEPTH.game.craft + 6);
+      const status = this.add.text(left + panelW - 16, rowY + 11, '', { fontFamily: FONT_FAMILY, fontSize: `${TYPE.caption}px`, color: hex(TEXT.highlight) }).setOrigin(1, 0.5).setDepth(PANEL_DEPTH.game.craft + 6);
+      this.craftRows.push({ band, name, cost, status });
+      this.craftObjects.push(band, name, cost, status);
     }
-    const footer = this.add.text(cx, top + panelH - 12, '↑/↓ 选择 · Enter 制作 · C 关闭', { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(PALETTE.clothHigh) }).setOrigin(0.5).setDepth(PANEL_DEPTH.game.craft + 6);
+    this.craftObjects.push(...this.panelMouseButton(cx - 68, top + 250, '制作 / 净化', () => {
+      if (this.craftingOpen) this.activateCraftEntry();
+    }));
+    this.craftObjects.push(...this.panelMouseButton(cx + 68, top + 250, '关闭', () => {
+      if (this.craftingOpen) this.toggleCrafting();
+    }));
+    const footer = this.add.text(cx, top + panelH - 12, '点击选择 · ↑/↓ 选择 · Enter 制作 · C 关闭', { fontFamily: FONT_FAMILY, fontSize: `${TYPE.caption}px`, color: hex(PALETTE.clothHigh) }).setOrigin(0.5).setDepth(PANEL_DEPTH.game.craft + 6);
     this.craftObjects.push(footer, this.craftMarker);
 
     applyPanelDepth(this.craftObjects, PANEL_DEPTH.game.craft);
@@ -2221,27 +3401,30 @@ export class GameScene extends Phaser.Scene {
       const entry = entries[i];
       if (!entry) {
         row.name.setText('');
+        row.cost.setText('');
         row.status.setText('');
         row.band.setAlpha(0);
         continue;
       }
       const selected = i === this.craftSelected;
-      row.band.setAlpha(selected ? 0.72 : 0.3);
+      row.band.setAlpha(selected ? 0.18 : 0.3);
       row.band.setFillStyle(selected ? UI.accent : UI.surfaceRaised, 1);
       if (entry.kind === 'recipe') {
         const recipe = getRecipe(entry.id!);
         const cost = Object.entries(recipe.cost)
           .map(([id, n]) => `${getItem(id as ItemId).displayName}×${n}`)
           .join(' ');
-        row.name.setText(`${recipe.displayName}  ${cost}`);
+        row.name.setText(recipe.displayName);
+        row.cost.setText(cost);
         row.name.setColor(selected ? hex(PALETTE.lightHigh) : hex(TEXT.primary));
         const built = hasUpgrade(state, entry.id!);
-        const ok = canCraft(state, entry.id!).ok;
-        row.status.setText(built ? '已建' : ok ? '可制作' : '材料不足');
-        row.status.setColor(built ? hex(PALETTE.clothHigh) : ok ? hex(PALETTE.lightHigh) : hex(TEXT.dim));
+        const check = canCraft(state, entry.id!);
+        row.status.setText(built ? '已建' : check.ok ? '可制作' : check.reason ? '预留通行材料' : '材料不足');
+        row.status.setColor(built ? hex(PALETTE.clothHigh) : check.ok ? hex(PALETTE.lightHigh) : hex(TEXT.dim));
       } else {
         const can = countItem(state.player.inventory, 'dirty_water') >= 1;
-        row.name.setText('净化  脏水→净水');
+        row.name.setText('净化');
+        row.cost.setText('脏水→净水');
         row.name.setColor(selected ? hex(PALETTE.lightHigh) : hex(TEXT.primary));
         row.status.setText(can ? '可净化' : '缺脏水');
         row.status.setColor(can ? hex(PALETTE.clothHigh) : hex(TEXT.dim));
@@ -2264,8 +3447,8 @@ export class GameScene extends Phaser.Scene {
 
   private buildPausePanel(): void {
     const { width, height } = this.viewSize();
-    const panelW = 380;
-    const panelH = 220;
+    const panelW = this.panelWidthFor(460);
+    const panelH = 264;
     const cx = width / 2;
     const cy = height / 2;
     const left = cx - panelW / 2;
@@ -2273,12 +3456,16 @@ export class GameScene extends Phaser.Scene {
 
     this.pauseObjects.push(...buildPanel(this, cx, cy, panelW, panelH, 'yellow', PANEL_DEPTH.game.pause));
     this.pauseObjects.push(...buildPanelHeader(this, left, top, panelW, '已暂停', UI.accent, PANEL_DEPTH.game.pause + 5));
-    const title = this.add.text(cx, top + 20, '', { fontFamily: 'monospace', fontSize: '32pxpx', color: hex(PALETTE.lightHigh) }).setOrigin(0.5);
-    const controls = this.add.text(cx, top + 50, 'A/D 移动 · E 交互 · I 背包 · C 制作', { fontFamily: 'monospace', fontSize: '22pxpx', color: hex(PALETTE.clothHigh) }).setOrigin(0.5);
+    const title = this.add.text(cx, top + 20, '', { fontFamily: FONT_FAMILY, fontSize: '32px', color: hex(PALETTE.lightHigh) }).setOrigin(0.5);
+    // 20px and a 460px panel: the old 22px line in a 380px panel ran out past
+    // the frame, because a full-width Han glyph in a monospaced pixel face is
+    // the whole em wide and the line has twelve of them.
+    const controls = this.add.text(cx, top + 50, 'A/D 移动 · E 交互 · I 背包 · C 制作', { fontFamily: FONT_FAMILY, fontSize: '20px', color: hex(PALETTE.clothHigh) }).setOrigin(0.5);
     this.pauseObjects.push(title, controls, this.pauseMarker);
 
     PAUSE_OPTIONS.forEach((label, i) => {
-      const t = this.add.text(cx, top + 92 + i * 28, label, { fontFamily: 'monospace', fontSize: `${TYPE_BODY}px`, color: hex(TEXT.primary) }).setOrigin(0.5);
+      // 40px pitch, up from 28: four 24px rows at 28px touched.
+      const t = this.add.text(cx, top + 96 + i * 40, label, { fontFamily: FONT_FAMILY, fontSize: `${TYPE_BODY}px`, color: hex(TEXT.primary) }).setOrigin(0.5);
       this.pauseOptionTexts.push(t);
       this.pauseObjects.push(t);
     });
@@ -2397,8 +3584,11 @@ export class GameScene extends Phaser.Scene {
 
   // ── NPCs & dialogue ─────────────────────────────────────────────────────
   private drawNpcs(): void {
-    for (const npc of NPCS) {
-      const who = npc.id === 'alin' ? 'npc_alin' : 'npc_xiaozhou';
+    // Every resident standing on this floor. The sprite comes from the data row:
+    // it used to be a hard-coded `id === 'alin' ? 'npc_alin' : 'npc_xiaozhou'`
+    // ternary, which silently drew every resident added after 小周 as 小周.
+    for (const npc of npcsOnFloor(getGame().currentFloor)) {
+      const who = npc.sprite;
       const sprite = this.add
         .sprite(npc.x, PLAYER_FEET_Y, walkSheetKey(who))
         .setOrigin(0.5, 1)
@@ -2411,14 +3601,33 @@ export class GameScene extends Phaser.Scene {
       // Same contact shadow as the player, so an NPC stands on the floor rather
       // than hovering a few pixels above it.
       const shadow = addContactShadow(this, npc.x, PLAYER_FEET_Y + 2, 26, 2, 0.5);
-      const nameLabel = this.add.text(npc.x, FLOOR_HEIGHT - 68, npc.name, { fontFamily: 'monospace', fontSize: '22pxpx', color: hex(TEXT.primary) }).setOrigin(0.5);
+      // The name plate needs two things the sprite does not: a depth above the
+      // wall dressing and the dust haze, and a backing plate.
+      //
+      // Measured before this: the label was created with the default depth 0, so
+      // it sat UNDER the wall art (1-3) and the haze (25) and read as a ghost —
+      // technically visible, practically unreadable. Two residents made that easy
+      // to miss; four standing shoulder to shoulder made it obvious. Same
+      // treatment the trader's label already gets, and for the same reason.
+      const nameLabel = this.add
+        .text(npc.x, FLOOR_HEIGHT - 68, npc.name, {
+          fontFamily: FONT_FAMILY,
+          fontSize: '22px',
+          color: hex(TEXT.primary),
+          backgroundColor: '#0b0f12cc',
+          padding: { x: 4, y: 2 },
+        })
+        .setOrigin(0.5)
+        .setDepth(ACTOR_DEPTH + 1);
       this.floorObjects.push(...shadow, sprite, nameLabel);
     }
   }
 
   private nearestNpc(state: GameState): NpcDef | null {
-    if (state.currentFloor !== NPC_FLOOR) return null;
-    for (const npc of NPCS) {
+    // Residents only exist on their own floor now, so the old `floor === NPC_FLOOR`
+    // guard became "is there anyone here at all".
+    const residents = npcsOnFloor(state.currentFloor);
+    for (const npc of residents) {
       if (Math.abs(npc.x - state.player.x) <= INTERACT_DISTANCE) return npc;
     }
     return null;
@@ -2426,8 +3635,37 @@ export class GameScene extends Phaser.Scene {
 
   private buildDialoguePanel(): void {
     const { width, height } = this.viewSize();
-    const panelW = 460;
-    const panelH = 260;
+    const panelW = this.panelWidthFor(460);
+    // ── the panel is sized by the speech, not by a round number ───────────────
+    //
+    // Turning useAdvancedWrap on (bac96ae) fixed the horizontal overflow but
+    // created a vertical one: `dialogueMessage` sat at `top + 45` with a
+    // 0.5/0.5 origin, so a 4-line reply grew in both directions and its bottom
+    // edge landed on the first option row. Measured in
+    // e2e-audit/dialogue-fit-probe.spec.ts: 21px of text sitting on the first
+    // option, and 33px hanging out of the speech well.
+    //
+    // The height is now derived from the longest line the product can produce.
+    // It used to be derived here with a hard `MAX_LINES = 6` ceiling, which was
+    // wrong on portrait: 265px panel → 221px wrap → 9 Han/line → 60 Han needs 7
+    // lines, and the ceiling quietly cut it to 6, leaving the 7th line on top of
+    // the options. The formula moved to ./dialogueLayout so it can be asserted
+    // in node without a browser; see dialogueLayout.test.ts.
+    //
+    // RAW_MAX is imported rather than copied: a `// mirrors MAX_UTTERANCE`
+    // comment is not a binding, and the two drifting apart is exactly what
+    // would silently re-break this layout.
+    const layout = computeDialogueLayout({
+      panelWidth: panelW,
+      bodyFontSize: TYPE.body,
+      rawMax: MAX_UTTERANCE,
+    });
+    const wrapW = layout.wrapWidth;
+    const WELL_TOP = layout.wellTop;
+    const WELL_H = layout.wellHeight;
+    const OPTIONS_TOP = layout.optionsTop;
+    const OPTION_PITCH = layout.optionPitch;
+    const panelH = layout.panelHeight;
     const cx = width / 2;
     const cy = height / 2;
     const left = cx - panelW / 2;
@@ -2435,6 +3673,14 @@ export class GameScene extends Phaser.Scene {
 
     const depth = PANEL_DEPTH.game.dialogue;
     this.dialogueObjects.push(...buildPanel(this, cx, cy, panelW, panelH, 'green', depth));
+    const dialogueShield = this.add
+      .zone(cx, cy, width, height)
+      .setInteractive()
+      .setDepth(depth + 1)
+      .setScrollFactor(0)
+      .setVisible(false);
+    dialogueShield.on('pointerdown', () => undefined);
+    this.dialogueInputObjects.push(dialogueShield);
     // OVERHAUL UI: the same header strip every other panel uses, with the NPC's
     // name on it, and the message in an inset well so speech reads as speech
     // rather than as more body text.
@@ -2443,23 +3689,63 @@ export class GameScene extends Phaser.Scene {
     this.dialogueObjects.push(...buildPanelHeader(this, left, top, panelW, '', UI.good, depth + 5));
     // Create with placeholder content so each text's canvas/frame exists up front
     // (setText on a never-rendered empty text throws in Phaser 4).
+    //
+    // scrollFactor(0) 不是可选项：整个面板（buildPanel / buildPanelHeader /
+    // buildPanelWell 里每个对象）都是钉在屏幕上的，而这两个文本漏了这一步。
+    // 相机有 scrollY=-200 时，世界坐标 y=218 会被相机再推 -200，实际画到
+    // y=18 的头部条外面去——量出来的现象正是「对象 visible=true、坐标正确、
+    // 屏幕上却看不见」。标题漏在列表外还有个后果：closeDialogue() 靠
+    // dialogueObjects 统一隐藏，漏掉的名字会留在屏幕上。
     this.dialogueTitle = this.add
-      .text(left + 10, top + 10, '对话', { fontFamily: 'monospace', fontSize: `${TYPE.title}px`, color: hex(TEXT.primary) })
+      .text(left + 10, top + 12, '对话', { fontFamily: FONT_FAMILY, fontSize: `${TYPE.caption}px`, color: hex(TEXT.primary) })
       .setOrigin(0, 0.5)
+      .setScrollFactor(0)
       .setDepth(depth + 6);
-    this.dialogueObjects.push(...buildPanelWell(this, left + 12, top + 28, panelW - 24, 34, depth + 5));
+    this.dialogueSource = this.add
+      .text(left + panelW - 14, top + 12, '基础对白', { fontFamily: FONT_FAMILY, fontSize: '14px', color: hex(PALETTE.clothHigh), align: 'right' })
+      .setOrigin(1, 0.5)
+      .setScrollFactor(0)
+      .setDepth(depth + 6);
+    // 这里曾经又调了一次 buildPanelHeader(...)，与上面第 3689 行那份完全相同：
+    // 同一 depth、同一矩形、同一范围。后画的盖住先画的，于是 dialogueTitle 与
+    // dialogueSource（depth+6 但位置在条内）被实测证明整块不可见——截图里
+    // 对话面板顶部只有一条空头部条，NPC 名字和来源标签都不见了。删重复那一份，
+    // 标题用的是上面那份头部条。
+
+    // The speech well is as tall as the longest reply can get, and the message
+    // is centred in that well (`setOrigin(0.5)` below — unchanged).
+    //
+    // To be precise about the mechanism, because a previous version of this
+    // comment got it wrong: the anchor was NOT changed to top. The fix is
+    // entirely in the well height. It used to be a fixed 34px while the speech
+    // sat at `top + 45` with a centre anchor, so a 4-line reply (100px) grew
+    // both ways and its bottom edge landed at top+95 while the first option row
+    // started at top+74. Now the well is `messageLines * 25 + 8`, the text is
+    // still centred in it, and 4 lines fit exactly. Measured: well y[234..342]
+    // (h=108) with text y[238..338] — that is the centre-anchor position
+    // (288 ± 50), not the top-anchor one (234..334).
+    this.dialogueObjects.push(...buildPanelWell(this, left + 12, top + WELL_TOP, panelW - 24, WELL_H, depth + 5));
     // dialogueTitle MUST be in the list: closeDialogue() hides everything in it,
     // and a name left out of the list stays on screen after the panel closes.
-    this.dialogueObjects.push(this.dialogueTitle);
+    this.dialogueObjects.push(this.dialogueTitle, this.dialogueSource);
     this.dialogueMessage = this.add
-      .text(cx, top + 45, '……', { fontFamily: 'monospace', fontSize: `${TYPE.body}px`, color: hex(TEXT.primary), align: 'center', wordWrap: { width: panelW - 44 } })
+      // useAdvancedWrap 不是排版偏好，是中文能不能折行的开关。
+      //
+      // Phaser 的 basicWordWrap 是 `text.split(' ')` 逐词累加：中文没有空格，
+      // 整句被当成**一个词**，而「词比整行还宽」的分支（Text.js basicWordWrap
+      // 里 `if (j > 0)`）在第一句时恰好不触发换行，于是它一个字都不折，直接
+      // 横向溢出。全仓 14 处 wordWrap、0 处 useAdvancedWrap，所以这不是个案。
+      //
+      // 这一处尤其致命：正文是模型现场生成的句子，长度不可控。演示时 NPC 说
+      // 第一句长台词就会冲出面板——前面所有 AI 工作会被这一眼毁掉。
+      .text(cx, top + WELL_TOP + WELL_H / 2, '……', { fontFamily: FONT_FAMILY, fontSize: `${TYPE.body}px`, color: hex(TEXT.primary), align: 'center', wordWrap: { width: wrapW, useAdvancedWrap: true } })
       .setOrigin(0.5)
       .setDepth(depth + 7);
     this.dialogueObjects.push(this.dialogueMessage);
 
     this.dialogueBands = [];
     for (let i = 0; i < 4; i++) {
-      const rowY = top + 74 + i * 30;
+      const rowY = top + OPTIONS_TOP + i * OPTION_PITCH;
       // A selection band per row, the same language as every other list: a wash
       // plus a 2px accent rule. Toggled in refreshDialogue.
       const band = this.add.rectangle(left + 12, rowY, panelW - 24, 26, UI.accent).setOrigin(0, 0).setAlpha(0).setDepth(depth + 5);
@@ -2468,32 +3754,352 @@ export class GameScene extends Phaser.Scene {
       this.dialogueObjects.push(band, rule);
       const icon = this.add.image(left + 30, rowY + 12, 'blank').setOrigin(0.5).setDepth(depth + 7);
       const t = this.add
-        .text(left + 46, rowY + 12, '……', { fontFamily: 'monospace', fontSize: `${TYPE.body}px`, color: hex(TEXT.primary) })
+        .text(left + 46, rowY + 12, '……', { fontFamily: FONT_FAMILY, fontSize: `${TYPE.body}px`, color: hex(TEXT.primary) })
         .setOrigin(0, 0.5)
         .setDepth(depth + 7);
       this.dialogueOptionIcons.push(icon);
       this.dialogueOptions.push(t);
       this.dialogueObjects.push(icon, t);
+      const optionHitArea = this.add
+        .zone(cx, rowY + 13, panelW - 24, 26)
+        .setInteractive({ useHandCursor: true })
+        .setDepth(depth + 8)
+        .setScrollFactor(0)
+        .setVisible(false);
+      const selectOption = (): void => {
+        if (!this.dialogueOpen || !this.dialogue) return;
+        if (!this.dialogueOptionsView()[i]) return;
+        this.dialogue.selected = i;
+        this.refreshDialogue();
+      };
+      optionHitArea.on('pointerover', selectOption);
+      optionHitArea.on('pointerdown', () => {
+        selectOption();
+        if (this.dialogueOpen && this.dialogue?.selected === i) this.activateDialogueOption();
+      });
+      this.dialogueInputObjects.push(optionHitArea);
     }
     const footer = this.add
-      .text(cx, top + panelH - 12, '↑/↓ 选择 · Enter 确定 · ESC 返回', { fontFamily: 'monospace', fontSize: `${TYPE.caption}px`, color: hex(PALETTE.clothHigh) })
+      .text(cx, top + panelH - 12, '点击选项执行 · ↑/↓选择 · Enter确定 · 点此/ESC返回', { fontFamily: FONT_FAMILY, fontSize: `${TYPE.caption}px`, color: hex(PALETTE.clothHigh) })
       .setOrigin(0.5)
       .setDepth(depth + 7);
     this.dialogueObjects.push(footer, this.dialogueMarker);
+    const footerHitArea = this.add
+      .zone(cx, top + panelH - 12, panelW - 24, 24)
+      .setInteractive({ useHandCursor: true })
+      .setDepth(depth + 8)
+      .setScrollFactor(0)
+      .setVisible(false);
+    footerHitArea.on('pointerdown', () => {
+      if (this.dialogueOpen) this.dialogueBack();
+    });
+    this.dialogueInputObjects.push(footerHitArea);
 
     applyPanelDepth(this.dialogueObjects, PANEL_DEPTH.game.dialogue);
     this.assertPanelContent('dialogue', this.dialogueObjects);
     for (const o of this.dialogueObjects) o.setVisible(false);
+    this.dialogueInputObjects.forEach((o) => o.setVisible(false));
+  }
+
+  /** A small DOM companion keeps the trace readable on narrow, scrolling viewports. */
+  private buildJudgeModePanel(): void {
+    const mobile = window.matchMedia('(max-width: 600px)').matches;
+    this.judgeExpanded = false;
+    const panel = document.createElement('section');
+    panel.dataset.testid = 'judge-mode-panel';
+    Object.assign(panel.style, {
+      position: 'fixed', right: '10px', top: mobile ? 'auto' : '10px', bottom: mobile ? '58px' : 'auto',
+      zIndex: '10000', width: 'min(360px, calc(100vw - 20px))', color: '#f5f1df',
+      background: 'rgba(18, 29, 34, 0.97)', border: '2px solid #80c7a1', borderRadius: '8px',
+      boxShadow: '0 4px 18px rgba(0,0,0,.45)', font: '14px/1.45 system-ui, sans-serif', pointerEvents: 'auto',
+    });
+    const header = document.createElement('div');
+    Object.assign(header.style, { display: 'flex', gap: '6px', padding: '6px', alignItems: 'stretch' });
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.dataset.testid = 'judge-mode-toggle';
+    toggle.setAttribute('aria-expanded', 'false');
+    Object.assign(toggle.style, {
+      flex: '1', minWidth: '0', textAlign: 'left', border: '0', borderRadius: '5px', padding: '8px',
+      color: '#f5f1df', background: '#294a42', font: '600 13px/1.35 system-ui, sans-serif', cursor: 'pointer',
+    });
+    const download = document.createElement('button');
+    download.type = 'button';
+    download.dataset.testid = 'judge-export';
+    download.textContent = '下载 JSON';
+    download.disabled = true;
+    Object.assign(download.style, {
+      border: '1px solid #8fa99d', borderRadius: '5px', padding: '6px 9px', color: '#f5f1df',
+      background: '#263b3b', font: '13px system-ui, sans-serif', cursor: 'pointer', whiteSpace: 'nowrap',
+    });
+    const content = document.createElement('pre');
+    content.dataset.testid = 'judge-trace';
+    Object.assign(content.style, {
+      display: 'none', margin: '0 6px 6px', padding: '10px', maxHeight: mobile ? '38vh' : '48vh',
+      overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', background: '#10191c',
+      borderRadius: '5px', font: '12px/1.5 ui-monospace, SFMono-Regular, monospace',
+    });
+    const updateToggle = (): void => {
+      this.judgeToggle = toggle;
+      this.updateJudgeToggle();
+      content.style.display = this.judgeExpanded ? 'block' : 'none';
+    };
+    toggle.addEventListener('click', () => {
+      this.judgeExpanded = !this.judgeExpanded;
+      updateToggle();
+      toggle.blur();
+    });
+    download.addEventListener('click', () => {
+      this.downloadJudgeRun();
+      download.blur();
+    });
+    header.append(toggle, download);
+    panel.append(header, content);
+    document.body.append(panel);
+    this.judgePanel = panel;
+    this.judgePanelContent = content;
+    this.judgeExportButton = download;
+    updateToggle();
+    this.refreshJudgeModePanel();
+  }
+
+  /**
+   * 自主 tick 的可观测证据（AI-06）。
+   *
+   * 评审要能一眼看到两件事：这次行为是**世界**触发的（actor=world_tick、
+   * trigger 是什么世界事件），以及决策到底是谁做的（decisionSource）。
+   * 没发生过就明说「尚未发生」，不留空让人误以为有。
+   */
+  private judgeAutonomyEvidence(): Record<string, unknown> {
+    const result = this.lastNpcAutonomyResult;
+    if (!result) {
+      return {
+        actor: NPC_AUTONOMY_ACTOR,
+        status: '尚未发生世界触发的自主行为',
+        trigger: null,
+        decisionSource: null,
+        modelCalls: 0,
+        outcomes: [],
+      };
+    }
+    return {
+      actor: result.actor,
+      status: result.status,
+      trigger: result.trigger,
+      stage: result.stage,
+      decisionSource: result.decisionSource,
+      modelCalls: result.modelCalls,
+      worldRevision: { before: result.revisionBefore, after: result.revisionAfter },
+      outcomes: result.outcomes.map((outcome) => ({
+        npc: getNpc(outcome.npcId).name,
+        npcId: outcome.npcId,
+        actor: outcome.actor,
+        action: outcome.action,
+        status: outcome.status,
+        decisionSource: outcome.decisionSource,
+        reason: outcome.reason,
+        utterance: outcome.utterance,
+        worldRevision: outcome.worldRevision,
+        actualStateDelta: outcome.stateDelta,
+        npcInventoryBefore: outcome.npcInventoryBefore,
+        npcInventoryAfter: outcome.npcInventoryAfter,
+        playerInventoryBefore: outcome.playerInventoryBefore,
+        playerInventoryAfter: outcome.playerInventoryAfter,
+      })),
+    };
+  }
+
+  /**
+   * Judge Mode 标题：来源与焦点 NPC 必须取自**真实发生过的结果**。
+   *
+   * 这里原来写死了 `offline-fallback` 和「阿林」——那是面板一次都没跑过时
+   * 就会显示的字。模型真的提案并提交成功之后，标题仍写着 offline-fallback，
+   * 就是一个**假的来源标签**；玩家跟小周或阿珍交互之后仍写着「阿林」，
+   * 就是**假的 NPC 名字**。评审专门盯这两条：初始应显示「等待中」，
+   * 跑过什么就显示什么。
+   *
+   * 与面板内容（refreshJudgeModePanel）用的是同一套判定，两处不会打架。
+   */
+  private updateJudgeToggle(): void {
+    const toggle = this.judgeToggle;
+    if (!toggle) return;
+    const latest = this.judgeLatestResult;
+    // 没发生过任何 scenario → 不写来源，只写「等待中」。
+    const source = latest
+      ? ('decisionSource' in latest ? latest.decisionSource : 'offline-fallback')
+      : '等待中';
+    const focus = latest
+      ? ('focusNpcId' in latest ? getNpc(latest.focusNpcId).name : getNpc('alin').name)
+      : '';
+    const autonomy = this.lastNpcAutonomyResult;
+    // 自主 tick 的来源也挂在标题上：评审一眼就能看到「世界自己触发过」。
+    const autonomyTag = autonomy && autonomy.status === 'executed'
+      ? ` · 自主tick:${autonomy.decisionSource}`
+      : '';
+    toggle.textContent = `Judge Mode · ${source}${autonomyTag} · seed ${getGame().runSeed}`
+      + (focus ? ` · ${focus}` : '')
+      + (this.judgeExpanded ? ' ▾' : ' ▸');
+    toggle.setAttribute('aria-expanded', String(this.judgeExpanded));
+  }
+
+  private refreshJudgeModePanel(): void {
+    if (!this.judgePanelContent) return;
+    // 标题与内容必须说同一件事：来源、焦点 NPC 都取自真实结果。
+    this.updateJudgeToggle();
+    const result = this.judgeLatestResult;
+    if (!result) {
+      this.judgePanelContent.textContent = JSON.stringify({
+        // 还没跑过任何 scenario：这里**不能**写一个来源或一个 NPC 名字。
+        // 写死 'offline-fallback' / '阿林' 就是一条假证据——模型真的跑过之后
+        // 面板里还写着它们，评审一眼看到的就是编的。
+        mode: '等待中', seed: getGame().runSeed, npc: null, target: null,
+        status: '等待真实 scenario result',
+        instructions: '与阿林交互：赠礼会运行赠礼 scenario；维修门计划会运行只读校验。未出现 scenario 结果前，没有状态提交。',
+        autonomy: this.judgeAutonomyEvidence(),
+      }, null, 2);
+      if (this.judgeExportButton) this.judgeExportButton.disabled = true;
+      return;
+    }
+    const feedback = result.feedback.map((event) => ({
+      attempt: event.attempt,
+      event: event.outcome,
+      validation: event.validation ? {
+        accepted: event.validation.accepted,
+        reason: event.validation.reason,
+        detailCode: event.validation.accepted ? undefined : event.validation.detailCode,
+      } : null,
+      execution: event.execution?.status ?? 'not-executed',
+    }));
+    const repair = 'decisionSource' in result;
+    // 赠礼既可能来自阿林（单 NPC 场景），也可能来自小周（多 NPC 场景）。
+    // 面板必须报真实焦点，不能把两个人的记录都标成阿林。
+    const focusNpcId = 'focusNpcId' in result ? result.focusNpcId : 'alin';
+    const focusName = getNpc(focusNpcId).name;
+    const actualStateDelta = result.execution?.status === 'completed' ? result.execution.actualStateDelta : null;
+    const replan = result.feedback.some((event) => event.outcome === 'executed' &&
+      result.feedback.some((prior) => prior.attempt < event.attempt &&
+        (prior.outcome === 'validation_rejected' || prior.outcome === 'execution_failed') &&
+        prior.proposal !== undefined && JSON.stringify(prior.proposal) !== JSON.stringify(event.proposal)));
+    const focusSnapshot = result.after.npcs.find((npc) => npc.npcId === focusNpcId);
+    const evidence = {
+      mode: repair ? result.decisionSource : 'offline-fallback',
+      seed: result.before.seed,
+      npc: focusName,
+      target: focusSnapshot?.goal ?? null,
+      status: result.status,
+      attempts: result.attempts,
+      observation: result.observation,
+      proposal: result.proposal,
+      validator: result.validation ? {
+        decision: result.validation.accepted ? 'accepted' : 'rejected',
+        reason: result.validation.reason,
+        detailCode: result.validation.accepted ? undefined : result.validation.detailCode,
+      } : { decision: 'no validation result', reason: null, detailCode: null },
+      actualState: actualStateDelta === null
+        ? '未提交：没有已完成的 execution / actual state delta'
+        : { committed: true, delta: actualStateDelta, after: result.after },
+      memoryAndEventFeedback: {
+        before: result.before.npcs.find((npc) => npc.npcId === focusNpcId)?.memory ?? [],
+        after: focusSnapshot?.memory ?? [],
+        events: feedback,
+      },
+      replan,
+      replanEvidence: replan ? '失败反馈后执行了不同的替代动作' : '没有失败反馈后执行不同的替代动作',
+      attemptSequence: feedback.map((event) => event.attempt),
+      reason: result.reason,
+      stateHashes: { before: result.beforeHash, after: result.afterHash },
+      autonomy: this.judgeAutonomyEvidence(),
+    };
+    this.judgePanelContent.textContent = JSON.stringify(evidence, null, 2);
+    if (this.judgeExportButton) this.judgeExportButton.disabled = false;
+  }
+
+  private downloadJudgeRun(): void {
+    const result = this.judgeLatestResult;
+    if (!result) return;
+    // Export only the scenario's redacted, allow-listed projection, never GameState.
+    const isRepair = 'decisionSource' in result;
+    const isSocial = 'focusNpcId' in result;
+    const serialized = isRepair
+      ? serializeAlinRepairRun(result)
+      : isSocial ? serializeSocialGiftRun(result) : serializeAlinGiftRun(result);
+    const safeRun = JSON.parse(serialized) as {
+      world?: { stateBefore?: unknown; stateAfter?: unknown };
+      hashes?: unknown;
+      actualStateDelta?: unknown;
+      [key: string]: unknown;
+    };
+    const json = JSON.stringify({
+      ...safeRun,
+      // Derived exclusively from the exporter's redacted/allow-listed output.
+      evidence: {
+        stateBefore: safeRun.world?.stateBefore ?? null,
+        stateAfter: safeRun.world?.stateAfter ?? null,
+        hashes: safeRun.hashes ?? null,
+        actualStateDelta: safeRun.actualStateDelta ?? null,
+      },
+    });
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    const name = isRepair ? 'alin-repair' : isSocial ? `social-${result.focusNpcId}-gift` : 'alin-gift';
+    anchor.download = `${name}-seed-${result.before.seed}.json`;
+    anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   // Label + icon key per dialogue option. The icon is the item the player
   // RECEIVES (the trade's output), matching how the crafting list shows outputs;
   // 问候/询问/退出/返回 are not items and get no icon.
+  //
+  // 阿林有维修门需求，所以修门材料要从赠礼列表里留出来（否则玩家会把自己
+  // 刚攒好的材料送出去、门再也修不成）。小周没有配方需求，全部可赠。
+  private giftableStacks(npcId: NpcId) {
+    const game = getGame();
+    const slots = game.player.inventory.slots;
+    const giftable = slots.filter((stack) => stack.meta === undefined);
+    if (npcId !== 'alin') return giftable;
+    if (isAlinRepairGateOpen(game)) return giftable;
+
+    const required = new Map(ALIN_REPAIR_MATERIALS.map((stack) => [stack.itemId, stack.quantity]));
+    const owned = new Map<string, number>();
+    for (const stack of slots) owned.set(stack.itemId, (owned.get(stack.itemId) ?? 0) + stack.quantity);
+    return giftable.filter((stack) => {
+      const reserve = required.get(stack.itemId);
+      if (reserve === undefined) return true;
+      const total = owned.get(stack.itemId) ?? 0;
+      return total > Math.min(total, reserve);
+    });
+  }
+
   private dialogueOptionsView(): Array<{ label: string; icon?: ItemId }> {
     const d = this.dialogue;
     if (!d) return [];
     if (d.level === 'main') {
-      return ['问候', '询问', '交易', '退出'].map((label) => ({ label }));
+      // 位置 1/2/3 被 E2E 依赖（询问=1、交易=2），所以只把位置 0 换掉：
+      // 阿林是「赠礼」，小周从「问候」改成「赠礼」，「询问/交易/退出」不动。
+      //
+      // 首章：危机进行中时，阿林位置 1 的实际行为换成「接回主线」，标签也
+      // 必须跟着换——否则玩家看到「维修门计划」却被送进主线剧情，读不懂。
+      // 位置不变（仍是索引 1），E2E 对位置的依赖不受影响。
+      const alinLabel = blackoutAlinOptionLabel(getGame());
+      const labels = d.npc === 'alin'
+        ? ['赠礼', alinLabel, '交易', '退出']
+        : ['赠礼', '询问', '交易', '退出'];
+      return labels.map((label) => ({ label }));
+    }
+    if (d.level === 'gift') {
+      const stacks = this.giftableStacks(d.npc);
+      if (stacks.length === 0) return [{ label: '背包没有可赠送物品' }, { label: '返回' }];
+      const start = this.dialogueGiftPage * 3;
+      const visible = stacks.slice(start, start + 3);
+      const options: Array<{ label: string; icon?: ItemId }> = visible.map((stack) => ({
+        label: `赠送 ${getItem(stack.itemId).displayName}×1（持有${stack.quantity}）`,
+        icon: stack.itemId,
+      }));
+      options.push({ label: start + 3 < stacks.length ? '下一页' : '返回' });
+      return options;
     }
     const npc = getNpc(d.npc);
     return [
@@ -2505,25 +4111,137 @@ export class GameScene extends Phaser.Scene {
     ];
   }
 
+  // ── NPC AI ──────────────────────────────────────────────────────────────
+  // AI only proposes an opening line and records successful trades as memory;
+  // dialogue options, trades and all survival rules remain owned by the game.
+
+  private getAiRuntime(npc: NpcDef): NpcRuntimeConfig | null {
+    const cfg = aiNpcConfig();
+    if (!cfg.enabled) return null;
+    let runtime = this.aiRuntimes.get(npc.id);
+    if (!runtime) {
+      // 三种模式：proxy（公开部署，同域后端持 Key）、ollama（直连本机/Spark）、
+      // offline（确定性规则人格）。proxy 与 ollama 只差传输层，裁决层不变。
+      const useModel = cfg.mode === 'ollama' || cfg.mode === 'proxy';
+      runtime = {
+        brain: useModel
+          ? new OllamaBrain({
+              baseUrl: cfg.baseUrl,
+              model: cfg.model,
+              timeoutMs: cfg.timeoutMs,
+              maxOutputTokens: cfg.maxOutputTokens,
+              disableThinking: cfg.disableThinking,
+              proxyMode: cfg.proxyMode,
+              sessionId: cfg.sessionId,
+            })
+          : new LocalPersonaBrain(),
+        // 降级脑给该 NPC 自己的第一句问候——Spark 不可达时玩家看到的就是
+        // 改造前那一句，这是护栏 2 的场景侧落地。
+        fallback: new OptionTreeBrain(npc.greetings[0]),
+        timeoutMs: cfg.timeoutMs,
+        memoryRecallK: cfg.recallK,
+        // 第一阶段只接通 dialogue 的执行路径：模型提议交易/赠送等其他行动
+        // 一律被运行时拒绝并降级，不会出现「说了但没做」或「没说要了」的错位。
+        allowedActions: ['dialogue'],
+      };
+      this.aiRuntimes.set(npc.id, runtime);
+    }
+    return runtime;
+  }
+
+  private npcStateFor(npc: NpcDef): NpcPersistedState {
+    // Individual profile first: two residents sharing an archetype must not share
+    // a personality, or every neutral neighbour speaks in the same voice.
+    return loadNpcState(getGame(), npc.id) ?? createNpcStateFor(npc.id);
+  }
+
+  /** 当前对话的保鲜键；没有打开的对话时为 null。 */
+  private currentDialogueSession(): DialogueSession | null {
+    if (!this.dialogueOpen || !this.dialogue) return null;
+    return { sessionId: this.dialogue.sessionId, revision: this.dialogue.revision };
+  }
+
+  /** 异步取一句人格化开场白。取到前画面显示原句，与改造前无差异。 */
+  private async enhanceOpeningLine(npc: NpcDef): Promise<void> {
+    const runtime = this.getAiRuntime(npc);
+    if (!runtime) return;
+    // 请求发出前记住这场对话的保鲜键；45s 后返回时用它判断结果是否过期
+    const captured = this.currentDialogueSession();
+    if (!captured) return;
+    try {
+      const decision = await decideNpcAction(getGame(), npcFactFromDef(npc), this.npcStateFor(npc), runtime);
+      if (!decision.validated.ok) return;
+      const { action, utterance } = decision.validated;
+      // 第一阶段只落地对话文本；其他行动类型在第一阶段就被 availableActions 挡掉
+      const line = utterance ?? (action.type === 'dialogue' ? action.text : '');
+      // 保鲜检查：玩家可能已关闭对话、重开、或翻过选项——过期结果一律丢弃，
+      // 不能覆盖玩家眼前的这场新对话（P1-2）。
+      if (line && isDialogueFresh(this.currentDialogueSession(), captured)) {
+        this.dialogue!.message = line;
+        this.dialogue!.messageSource = decision.source !== 'brain'
+          ? 'fallback'
+          : runtime.brain.id === 'local-persona' ? 'offline-ai' : 'ollama';
+        this.dialogue!.revision += 1; // AI 换行本身也是一次修订，防止两次返回互相覆盖
+        this.refreshDialogue();
+      }
+    } catch {
+      // AI 层任何意外都不能把对话搞坏：保持原句即为正确行为
+    }
+  }
+
+  /** 交易成功后记一条记忆，积累关系历史。AI 关闭时整个方法不执行。 */
+  private recordNpcTrade(npc: NpcDef, summary: string): void {
+    if (!aiNpcConfig().enabled) return;
+    const game = getGame();
+    const next = recordMemory(this.npcStateFor(npc), {
+      day: game.day,
+      minute: game.gameMinuteOfDay,
+      kind: 'trade',
+      actor: 'player',
+      summary,
+    });
+    saveNpcState(game, npc.id, next);
+    // 记忆写进 npcStates 之后必须再存一次盘：chargeTime 的保存发生在这之前，
+    // 否则交易成功即刻刷新页面会丢掉这条记忆（P1-4）。
+    saveToStorage(game);
+  }
+
   private openDialogue(npc: NpcDef): void {
-    this.dialogue = { npc: npc.id, level: 'main', selected: 0, message: npc.greetings[0], lineToggle: 0 };
+    this.dialogueSessionSeq += 1;
+    this.dialogueGiftPage = 0;
+    this.dialogue = {
+      npc: npc.id,
+      level: 'main',
+      selected: 0,
+      message: npc.greetings[0],
+      messageSource: 'script',
+      lineToggle: 0,
+      sessionId: this.dialogueSessionSeq,
+      revision: 0,
+    };
     this.dialogueOpen = true;
     for (const o of this.dialogueObjects) o.setVisible(true);
+    this.dialogueInputObjects.forEach((o) => o.setVisible(true));
     this.refreshDialogue();
+    void this.enhanceOpeningLine(npc);
   }
 
   private closeDialogue(): void {
     this.dialogueOpen = false;
     this.dialogue = null;
     for (const o of this.dialogueObjects) o.setVisible(false);
+    this.dialogueInputObjects.forEach((o) => o.setVisible(false));
   }
 
   private dialogueBack(): void {
     if (!this.dialogue) return;
-    if (this.dialogue.level === 'trade') {
+    this.dialogue.revision += 1; // 玩家操作使在途 AI 结果过期
+    if (this.dialogue.level === 'trade' || this.dialogue.level === 'gift') {
       this.dialogue.level = 'main';
+      this.dialogueGiftPage = 0;
       this.dialogue.selected = 0;
       this.dialogue.message = '';
+      this.dialogue.messageSource = 'script';
       this.refreshDialogue();
     } else {
       this.closeDialogue();
@@ -2535,6 +4253,13 @@ export class GameScene extends Phaser.Scene {
     if (!d) return;
     const npc = getNpc(d.npc);
     this.dialogueTitle.setText(`${npc.name}（${npc.title}）`);
+    this.dialogueSource.setText({
+      script: '基础对白',
+      'offline-ai': '本地行为 AI · 规则驱动',
+      ollama: 'Ollama 本地模型',
+      fallback: '模型未响应 · 基础对白',
+      'competition-offline': 'offline-fallback · 场景规则提案',
+    }[d.messageSource]);
     this.dialogueMessage.setText(d.message || '……');
     const options = this.dialogueOptionsView();
     if (d.selected >= options.length) d.selected = options.length - 1;
@@ -2565,14 +4290,67 @@ export class GameScene extends Phaser.Scene {
   private activateDialogueOption(): void {
     const d = this.dialogue;
     if (!d) return;
+    // Ignore repeated confirms without invalidating the in-flight gift result.
+    if (d.level === 'gift' && this.dialogueGiftPending) return;
+    d.revision += 1; // 玩家操作使在途 AI 结果过期
+    d.messageSource = 'script';
     const npc = getNpc(d.npc);
+    if (d.level === 'gift') {
+      const stacks = this.giftableStacks(d.npc);
+      if (stacks.length === 0) {
+        if (d.selected === 1) {
+          d.level = 'main';
+          this.dialogueGiftPage = 0;
+          d.selected = 0;
+          d.message = '';
+        }
+        this.refreshDialogue();
+        return;
+      }
+      const start = this.dialogueGiftPage * 3;
+      const visibleCount = Math.min(3, Math.max(0, stacks.length - start));
+      if (d.selected < visibleCount) {
+        const stack = stacks[start + d.selected];
+        if (stack) {
+          void this.runGiftPlan(npc, { sessionId: d.sessionId, revision: d.revision }, stack.itemId);
+          return;
+        }
+      } else if (d.selected === visibleCount) {
+        if (start + 3 < stacks.length) {
+          this.dialogueGiftPage += 1;
+          d.selected = 0;
+          d.message = `选择一件赠送给${npc.name}的物品`;
+        } else {
+          d.level = 'main';
+          this.dialogueGiftPage = 0;
+          d.selected = 0;
+          d.message = '';
+        }
+      }
+      this.refreshDialogue();
+      return;
+    }
     if (d.level === 'main') {
       switch (d.selected) {
         case 0:
-          d.message = npc.greetings[d.lineToggle % npc.greetings.length];
-          d.lineToggle++;
+          d.level = 'gift';
+          this.dialogueGiftPage = 0;
+          d.selected = 0;
+          d.message = `选择一件赠送给${npc.name}的物品`;
           break;
         case 1:
+          if (npc.id === 'alin') {
+            // 首章：危机已经启动（且未了结）时，阿林说的是「接回主线」，
+            // 走停电危机场景；否则保持原来的通用维修门计划。
+            // 两条路都以 executeCompetitionProposal 为唯一提交入口。
+            // 判定与分发都在 blackoutCrisis 里（纯函数，单测直接断言调了哪个）。
+            const session = { sessionId: d.sessionId, revision: d.revision };
+            dispatchBlackoutAlin(getGame(), {
+              blackout: () => { void this.runBlackoutRepairPlan(npc, session); },
+              legacy: () => { void this.runAlinRepairPlan(npc, session); },
+            });
+            return;
+          }
           d.message = npc.asks[d.lineToggle % npc.asks.length];
           d.lineToggle++;
           break;
@@ -2586,6 +4364,19 @@ export class GameScene extends Phaser.Scene {
           return;
       }
     } else if (d.selected < npc.offers.length) {
+      // 首章：危机期间小周/阿珍的交易走「模型选价 → 规则结算」。
+      // 危机之外仍是下面这条通用交易，玩家体验不变。
+      //
+      // 为什么选中的那一项不再作为参数传下去：危机里这两位的价目表由场景数据
+      // 统一持有（小周要按库存报，阿珍要按她的存货封顶回礼），玩家点哪一项
+      // 只表示「我要谈」，真正成交哪一笔由模型挑、由规则复核。硬把 UI 那一项
+      // 透下去，会在价目表与场景数据不一致时造成「界面说换 A、实际换 B」。
+      const session = { sessionId: d.sessionId, revision: d.revision };
+      const tradeRoute = dispatchBlackoutTrade(getGame(), npc.id, {
+        blackout: () => { void this.runBlackoutTrade(npc, session); },
+        legacy: () => { /* 下面走原来的通用交易 */ },
+      });
+      if (tradeRoute === 'blackout') return;
       const offer = npc.offers[d.selected];
       const result = trade(getGame(), offer);
       d.message = result.ok
@@ -2597,6 +4388,7 @@ export class GameScene extends Phaser.Scene {
         playSfx('trade');
         d.message = `换到了 ${getItem(offer.give.itemId).displayName}×${offer.give.quantity}（-${ACTION_COSTS.trade} 分钟）`;
         this.chargeTime(ACTION_COSTS.trade);
+        this.recordNpcTrade(npc, `换到${getItem(offer.give.itemId).displayName}×${offer.give.quantity}`);
       }
     } else {
       d.level = 'main';
@@ -2604,6 +4396,495 @@ export class GameScene extends Phaser.Scene {
       d.message = '';
     }
     this.refreshDialogue();
+  }
+
+  private async runGiftPlan(npc: NpcDef, captured: DialogueSession, itemId: ItemId): Promise<void> {
+    const current = this.dialogue;
+    if (!current || current.npc !== npc.id || this.dialogueGiftPending) return;
+    this.dialogueGiftPending = true;
+    current.messageSource = 'competition-offline';
+    current.message = '赠礼提案 → 规则校验 → 状态提交…';
+    this.refreshDialogue();
+    try {
+      // 阿林走既有的单 NPC 场景（保留其修门材料与门禁语义）；小周走多 NPC
+      // 场景，两者共用同一条「提案 → 校验 → 执行 → 落盘」链路。
+      const result = npc.id === 'alin'
+        ? await runAlinGiftScenario(getGame(), itemId, 1)
+        : await runSocialGiftScenario(getGame(), npc.id, itemId, 1);
+      if (npc.id === 'alin') this.lastAlinGiftResult = result;
+      this.lastGiftResult = result;
+      this.judgeLatestResult = result;
+      this.refreshJudgeModePanel();
+      // Persist the committed state even if the player closed the dialogue while
+      // the deterministic action was resolving; freshness only guards the UI.
+      saveToStorage(getGame());
+      this.refreshInventory();
+      if (!isDialogueFresh(this.currentDialogueSession(), captured)) return;
+      const trust = result.after.npcs.find((entry) => entry.npcId === npc.id)?.trust ?? 35;
+      current.message = result.status === 'executed'
+        ? `赠送${getItem(itemId).displayName}×1成功｜信任${trust}`
+        : result.reason;
+      current.revision += 1;
+      this.refreshDialogue();
+    } catch {
+      if (!isDialogueFresh(this.currentDialogueSession(), captured)) return;
+      current.message = 'offline-fallback｜赠礼未执行｜游戏状态未改变';
+      current.revision += 1;
+      this.refreshDialogue();
+    } finally {
+      this.dialogueGiftPending = false;
+    }
+  }
+
+  /** Run the A6 observe/plan/validate/executor loop without inventing costs. */
+  /**
+   * 把模型接进维修决策的那个端口。
+   *
+   * 返回 undefined 表示「不接管」——配置关闭或模型不可用时，场景走它原本的
+   * 离线路径，玩家体验与改造前完全一致。返回一个函数才表示由模型决定修不修。
+   *
+   * 三条硬边界，缺一条这次改造就只是换了个说法：
+   *
+   * 1. **模型不能自己决定维修成功**。它产出的只是一个 proposal，材料清单来自
+   *    服务端配方（`input.materials`），validator 仍会独立核对身份与数量。
+   * 2. **模型说「不修」必须真的不修**。返回 null 就是拒绝，场景侧不许用 fallback
+   *    把它补回来——否则模型说完「材料不足我不能修」，门却开了。
+   * 3. **模型挂了不能卡住玩家**。请求失败时返回 null 并抛给上层的降级路径处理，
+   *    但这条路径的产出会在 decisionSource 里被标成 offline-fallback，不冒充模型。
+   */
+  private buildRepairProposalPort(npc: NpcDef): AlinRepairModelPort | undefined {
+    const runtime = this.getAiRuntime(npc);
+    if (!runtime) return undefined;
+    const cfg = aiNpcConfig();
+    if (cfg.mode !== 'ollama' && cfg.mode !== 'proxy') return undefined;
+    // 大脑没实现任务型推理（本地规则脑、回放脑）就不接管，退回离线路径。
+    const brain = runtime.brain;
+    if (typeof brain.decideTask !== 'function') return undefined;
+
+    return async (input) => {
+      const profile = NPC_PROFILES[npc.id];
+      const trust = input.observation.world.npcs[0]?.trust ?? 35;
+      const rejection = input.previousFeedback?.validation;
+      const previousRejectedReason = rejection && !rejection.accepted
+        ? (rejection.reason === 'missing_item' ? '材料不足'
+          : rejection.reason === 'low_trust' ? '信任不足'
+            : (rejection.detailCode ?? rejection.reason))
+        : undefined;
+
+      const result = await brain.decideTask!({
+        task: 'repair',
+        repair: {
+          gateId: input.gateId,
+          npcName: npc.name,
+          traits: { ...(profile?.traits ?? { altruism: 0.5, pragmatism: 0.5, aggression: 0.1, loyalty: 0.5, caution: 0.5 }) },
+          trust,
+          trustThreshold: COMPETITION_TRUST_THRESHOLDS.repairGate,
+          materials: input.materials.map((stack) => ({ itemId: stack.itemId, quantity: stack.quantity })),
+          playerHas: input.observation.world.player.inventory.map((stack: { itemId: string; quantity: number }) => ({ itemId: stack.itemId, quantity: stack.quantity })),
+          ...(previousRejectedReason ? { previousRejectedReason } : {}),
+        },
+      });
+
+      // 模型没答上来（超时/不可达/降级）：**抛出**，让 competitionRuntime 记成
+      // 'proposal_error' 并调用场景的 fallback 端口（规则脑接管，玩家仍能玩完）。
+      //
+      // ⚠️ 这里以前 return null——但 null 在场景层表示「模型明确说了不动」
+      // （`alinRepairDemo.ts` 据此置 modelDeclinedToAct 并禁止 fallback 替它动手）。
+      // 于是「模型挂了」被读成「阿林不愿意修」：玩家材料凑齐、信任够门槛，
+      // 按下维修门却**什么都不发生**，面板还只给一句「校验拒绝｜未改变」，
+      // 黄金路线就此卡死（2026-11-27 A9 实机走查发现的第一个阻断点）。
+      //
+      // 抛出去之后产出被标成 offline-fallback，不冒充模型——这正是「降级不锁死游戏」。
+      if (!result || result.source !== 'model') {
+        throw new Error(`model_unavailable:${result?.source ?? 'none'}`);
+      }
+
+      const decision = parseRepairIntent(result.text);
+      if (!decision) return null;
+
+      // 只有明确说「现在修」才提案。refuse / observe / request_help 一律不动世界。
+      // request_help 将来要接成「向玩家发起委托」，那是另一件事，不能在维修
+      // 场景里偷懒当成维修执行掉。
+      if (decision.intent !== 'repair_gate') {
+        this.lastRepairIntentNote = decision;
+        return null;
+      }
+      this.lastRepairIntentNote = decision;
+      // 模型说的目标要真的用上。
+      //
+      // 这里原先写死 `gateId: input.gateId`，`decision.target` 被丢掉。当前
+      // 场景只有一个可修目标，所以看不出问题；但首章的停电危机修的是塔楼
+      // 主线（`tower-main-power`），借的正是 repair_gate 的语义。只要一个
+      // 场景里出现第二个可修目标，丢 target 就等于「模型说修 A、系统修 B」，
+      // 而且不报错。模型的 target 缺省时才回落到场景给的那个。
+      return {
+        kind: 'repair_gate',
+        gateId: decision.target ?? input.gateId,
+        // 材料永远照服务端配方申请，不采信模型报的数。
+        materials: input.materials.map((stack) => ({ ...stack })),
+      };
+    };
+  }
+
+  // ── 停电危机（首章）──────────────────────────────────────────────────────
+
+  /**
+   * 每帧被问一次「危机要不要推进」。
+   *
+   * 只在「阶段 / 天数 / 维修门是否已开」三者任一变化时真正调用
+   * `syncBlackoutCrisis`——它内部虽然幂等，但每帧跑会反复铺库存判定、
+   * 反复 flash 同一句台词。缓存键里带上 `day` 是因为「断电持续到第几天」
+   * 会改变判定，跨天必须重新问一次。
+   *
+   * 键里还必须有门开状态，这一项不是优化而是正确性：
+   * 开局第 1 天第一次 tick 时门是关的，键被写成 `initial:1:false`，同时
+   * flash 「维修门还关着」；玩家随后真把门修开，`stage` 仍是 `initial`、
+   * `day` 仍是 1，如果键里不含门开状态，键不变 → 直接 return，当天再也
+   * 不会重新判定，危机要拖到跨天才启动。玩家看到的是「我修好了门，却什么
+   * 都没发生」——首章的第一个正反馈直接断掉。
+   *
+   * 刻意不占用 `state.worldEvents.activeEvent` 那个单事件槽位：危机是贯穿
+   * 首章的**独立剧情线**，不是今夜随机事件。抢槽位会让夜晚事件与危机互相
+   * 把对方顶掉（`updateDwellPressure` 里有 `if (activeEvent) return`）。
+   */
+  private syncBlackoutOnTick(state: GameState): void {
+    const key = `${blackoutStageOf(state)}:${state.day}:${isAlinRepairGateOpen(state)}`;
+    if (key === this.blackoutSyncedKey) return;
+    this.blackoutSyncedKey = key;
+    const transition = syncBlackoutCrisis(state);
+    if (transition.ok && transition.message) this.flash(transition.message);
+  }
+
+  /**
+   * NPC 自主 tick：世界事件驱动的居民自主行为（AI-06）。
+   *
+   * 与玩家按 E 的那条路是**两回事**：这里没有任何玩家输入，触发源只有世界
+   * 事件——停电危机的阶段变化，或游戏跨过整点。
+   *
+   * 三道闸，缺一不可：
+   * 1. 触发检测（`detectNpcAutonomyTrigger`）：阶段变了或跨整点才算事件；
+   * 2. 节流（`npcAutonomyThrottled`）：上一轮刚跑过就跳过。这一道决定模型
+   *    调用频率的上限是「每游戏小时一次」，而不是每帧一次；
+   * 3. 重入锁：模型还在回话时不再发起第二轮。
+   *
+   * 「同一 NPC 同一阶段最多一次」不在这里管——它落在存档里的 flag 上
+   * （`NPC_AUTONOMY_FLAG.handled`），所以重载、换场景之后依然成立。
+   */
+  private updateNpcAutonomy(state: GameState): void {
+    if (this.npcAutonomyInFlight) return;
+    const cursor = this.npcAutonomyCursor ?? initNpcAutonomyCursor(state);
+    this.npcAutonomyCursor = cursor;
+    if (!detectNpcAutonomyTrigger(state, cursor)) return;
+    if (npcAutonomyThrottled(state, NPC_AUTONOMY_MIN_INTERVAL_MINUTES)) return;
+    this.npcAutonomyInFlight = true;
+    void this.runNpcAutonomyRound(state).finally(() => {
+      this.npcAutonomyInFlight = false;
+    });
+  }
+
+  /**
+   * 跑一轮自主 tick。
+   *
+   * 状态变了就必须落盘——玩家刷新页面不该把居民刚做完的事弄丢。这跟维修那条
+   * 「先存再判会话」是同一个道理：提交已经发生，就不该等 UI。
+   */
+  private async runNpcAutonomyRound(state: GameState): Promise<void> {
+    try {
+      const run = await runNpcAutonomyTick(state, {
+        cursor: this.npcAutonomyCursor,
+        proposeWithModel: this.buildNpcAutonomyPort(),
+      });
+      this.npcAutonomyCursor = run.cursor;
+      this.lastNpcAutonomyResult = run.result;
+      const acted = run.result.outcomes.filter((outcome) => outcome.status === 'executed');
+      if (acted.length > 0) {
+        saveToStorage(state);
+        this.refreshInventory();
+        this.flash(acted.map((outcome) => `${getNpc(outcome.npcId).name}${outcome.reason}`).join(' '));
+      }
+      this.refreshJudgeModePanel();
+    } catch {
+      // 自主行为失败不许拖垮游戏循环：玩家照常玩，下一轮再来。
+      this.lastNpcAutonomyResult = undefined;
+    }
+  }
+
+  /**
+   * 自主 tick 的模型提案口。
+   *
+   * 走的是和其它 AI 场景同一条桥（`proposeWithBrain`）：模型只产出「建议」，
+   * 翻译层把旧契约的 action.type 翻成竞赛契约动作，规则层再独立裁决能不能做。
+   * 模型不可用时这里返回 undefined（不传端口），模块就走规则脑，产出如实标成
+   * `offline-fallback`。
+   *
+   * 自主语义与契约动作的对应：模型的 `gift`（NPC 把东西给玩家）就是
+   * 「保护物资」——停电时把容易丢的货交到玩家手上保管。模型的对话/拒绝不是
+   * 自主动作，返回 null 交给规则降级。
+   */
+  private buildNpcAutonomyPort(): NpcAutonomyModelPort | undefined {
+    const cfg = aiNpcConfig();
+    if (cfg.mode !== 'ollama' && cfg.mode !== 'proxy') return undefined;
+    return async (input): Promise<NpcAutonomyProposal | null> => {
+      const runtime = this.getAiRuntime(getNpc(input.npcId));
+      if (!runtime) return null;
+      const translated = await proposeWithBrain(runtime.brain, input.observation, {
+        availableActions: ['gift', 'dialogue', 'refuse'],
+      });
+      if (!translated) return null;
+      const proposal = translated.proposal;
+      if (proposal.kind !== 'give') return null;
+      const transfer = proposal.transfer;
+      // 方向必须严格是「这位居民 → 玩家」。方向反了就是白送或者凭空造物。
+      if (transfer.to !== 'player') return null;
+      if (transfer.from.kind !== 'npc' || transfer.from.npcId !== input.npcId) return null;
+      return {
+        kind: 'protect_supplies',
+        npcId: input.npcId,
+        itemId: transfer.itemId,
+        quantity: transfer.quantity,
+        ...(translated.utterance ? { utterance: translated.utterance } : {}),
+      };
+    };
+  }
+
+  /**
+   * 停电危机启动后，玩家和阿林说话时走的那条路。
+   *
+   * 与 `runAlinRepairPlan` 并存而不是替换它：危机是**首章剧情**，触发条件
+   * 是「维修门已开 + 危机已推进」；没触发时玩家遇到的仍是原来那个通用维修
+   * 演示场景。两条路都收口到 `executeCompetitionProposal`（前者在场景内部，
+   * 后者在 alinRepairDemo 内部），只是外层的叙事不同。
+   */
+  private async runBlackoutRepairPlan(npc: NpcDef, captured: DialogueSession): Promise<void> {
+    if (this.blackoutInFlight) return;
+    this.blackoutInFlight = true;
+    try {
+      const state = getGame();
+      // 点「接回主线」就是应承。语义与幂等细节见 ensureBlackoutHelpRequested。
+      ensureBlackoutHelpRequested(state);
+      const result = await runBlackoutRepair(state, {
+        proposeWithModel: this.buildBlackoutRepairPort(npc),
+      });
+      this.lastBlackoutRepairResult = result;
+
+      // 提交已经发生，必须落盘——哪怕玩家已经关掉对话。这跟 alinRepairPlan
+      // 的「先存再判会话」是同一个道理：状态变了就不该等 UI。
+      saveToStorage(state);
+      this.refreshInventory();
+      if (!isDialogueFresh(this.currentDialogueSession(), captured)) return;
+      const d = this.dialogue;
+      if (!d) return;
+      // 被拒时补一句「去哪拿」。文案怎么拼见 blackoutRepairNarration。
+      d.message = blackoutRepairNarration(state, result);
+      d.messageSource = result.decisionSource === 'model' ? 'ollama' : 'competition-offline';
+      if (result.status === 'executed') playSfx('goal');
+      d.revision += 1;
+      this.refreshDialogue();
+    } finally {
+      this.blackoutInFlight = false;
+    }
+  }
+
+  /**
+   * 小周/阿珍在危机期间走模型决策的交易。
+   *
+   * 为什么不复用下面那个通用 `dialogue.level === 'trade'` 分支：那条路直接
+   * 调 `trade(getGame(), offer)`，一步改完状态，没有「模型提议 → 规则裁决」
+   * 的过程。危机期间这两位的成交要展示 AI 原生能力，所以走 `runCompetitionStep`。
+   * 危机之外仍是原来的通用交易，玩家体验不变。
+   */
+  private async runBlackoutTrade(npc: NpcDef, captured: DialogueSession): Promise<void> {
+    if (this.blackoutInFlight) return;
+    this.blackoutInFlight = true;
+    try {
+      const state = getGame();
+      const port = this.buildBlackoutTradePort(npc);
+      const result = npc.id === 'xiaozhou'
+        ? await runXiaozhouTrade(state, { proposeWithModel: port })
+        : await runAzhenExchange(state, { proposeWithModel: port });
+      this.lastBlackoutTradeResult = result;
+      if (result.status === 'executed') saveToStorage(state);
+      this.refreshInventory();
+      if (!isDialogueFresh(this.currentDialogueSession(), captured)) return;
+      const d = this.dialogue;
+      if (!d) return;
+      d.message = result.action?.message ?? '他没有接这个话头。';
+      d.messageSource = result.decisionSource === 'model' ? 'ollama' : 'competition-offline';
+      if (result.status === 'executed' && result.action?.ok) {
+        playSfx('trade');
+        this.chargeTime(ACTION_COSTS.trade);
+        this.recordNpcTrade(npc, result.action.message);
+      }
+      d.revision += 1;
+      this.refreshDialogue();
+    } finally {
+      this.blackoutInFlight = false;
+    }
+  }
+
+  /**
+   * 阿林维修的模型端口。
+   *
+   * 结构照抄 `buildRepairProposalPort`（那条路径已经跑通并验收过），三条边界
+   * 完全一致：模型不能决定成败（只是提案）、模型说不动就真的不动、模型挂了
+   * 由场景自己的 fallback 接管。
+   */
+  private buildBlackoutRepairPort(npc: NpcDef): BlackoutModelPort | undefined {
+    const runtime = this.getAiRuntime(npc);
+    if (!runtime) return undefined;
+    const cfg = aiNpcConfig();
+    if (cfg.mode !== 'ollama' && cfg.mode !== 'proxy') return undefined;
+    const brain = runtime.brain;
+    if (typeof brain.decideTask !== 'function') return undefined;
+
+    return async (input) => {
+      const profile = NPC_PROFILES[npc.id];
+      const trust = input.observation.world.npcs[0]?.trust ?? 35;
+      const rejection = input.previousFeedback?.validation;
+      const previousRejectedReason = rejection && !rejection.accepted
+        ? (rejection.reason === 'missing_item' ? '材料不足'
+          : rejection.reason === 'low_trust' ? '信任不足'
+            : (rejection.detailCode ?? rejection.reason))
+        : undefined;
+
+      const result = await brain.decideTask!({
+        task: 'repair',
+        repair: {
+          gateId: input.gateId,
+          npcName: npc.name,
+          traits: { ...(profile?.traits ?? { altruism: 0.5, pragmatism: 0.5, aggression: 0.1, loyalty: 0.5, caution: 0.5 }) },
+          trust,
+          // 本章门槛按态度分档，不能让模型误以为还是 demo 的 70。
+          trustThreshold: observeBlackout(getGame()).alinTrust,
+          materials: input.materials.map((stack) => ({ itemId: stack.itemId, quantity: stack.quantity })),
+          playerHas: input.observation.world.player.inventory.map((stack: { itemId: string; quantity: number }) => ({ itemId: stack.itemId, quantity: stack.quantity })),
+          ...(previousRejectedReason ? { previousRejectedReason } : {}),
+        },
+      });
+
+      if (!result || result.source !== 'model') return null;
+      const decision = parseRepairIntent(result.text);
+      if (!decision) return null;
+      if (decision.intent !== 'repair_gate') {
+        this.lastRepairIntentNote = decision;
+        return null;
+      }
+      this.lastRepairIntentNote = decision;
+      // 模型说的目标要真的用上：首章修的是塔楼主线，不是通行门。
+      // 丢 target 会在将来出现第二个可修目标时「说修 A、实际修 B」且不报错。
+      return {
+        kind: 'repair_gate',
+        gateId: decision.target ?? input.gateId,
+        // 材料永远照服务端配方申请，不采信模型报的数。
+        materials: input.materials.map((stack) => ({ ...stack })),
+      };
+    };
+  }
+
+  /**
+   * 小周/阿珍的模型端口。
+   *
+   * 为什么不用 `decideTask`：`NpcBrainTask` 目前只有 `'repair'` 一个值，
+   * `NpcBrainTaskRequest` 也只有 `repair?` 一个字段。为了交易去扩这个联合
+   * 类型，会连带影响服务端 `sanitizeRepair` 的白名单——那是另一层面的改动，
+   * 不在本次范围内。
+   *
+   * 所以走 `proposeWithBrain`（旧契约路径，产出 `NpcActionProposal` → 翻译成
+   * `trade`）。它天然能吐 trade：`ARCHETYPE_ACTIONS` 里 neutral / ally 都含
+   * trade，翻译层 `translateModelAction` 的 trade 分支会把双边方向与库存
+   * 都核一遍，缺任何一边就返回 null——不会替模型编造一次不存在的交换。
+   *
+   * 显式传 `availableActions: ['trade']`：这个阶段玩家点的是「交易」，场景
+   * 最清楚接通了什么，不该让桥接层按原型猜。
+   */
+  private buildBlackoutTradePort(npc: NpcDef): BlackoutTradeModelPort | undefined {
+    const runtime = this.getAiRuntime(npc);
+    if (!runtime) return undefined;
+    const cfg = aiNpcConfig();
+    if (cfg.mode !== 'ollama' && cfg.mode !== 'proxy') return undefined;
+    const brain = runtime.brain;
+
+    return async (input) => {
+      const translated = await proposeWithBrain(brain, input.observation, {
+        availableActions: ['trade'],
+      });
+      if (!translated) return null;
+      // 双保险：翻译层理论上只会吐 trade 或 observe，但这里只认 trade——
+      // 「观察」在本场景等价于「这轮不谈」，交给 fallback 判断，不冒充成交。
+      if (translated.proposal.kind !== 'trade') return null;
+      // 只接受这位居民的报价：桥接层不知道场景价目表，可能产出一个
+      // 场景里根本不存在的组合；runXiaozhouTrade/runAzhenExchange 会以
+      // 报价 id 复核并如实拒绝，这里先挡一道，避免无谓的 execute 尝试。
+      if (translated.proposal.npcId !== npc.id) return null;
+      return translated.proposal;
+    };
+  }
+
+  private async runAlinRepairPlan(npc: NpcDef, captured: DialogueSession): Promise<void> {
+    const current = this.dialogue;
+    if (!current || current.npc !== npc.id) return;
+    // 上一次还没跑完就不再进第二遍（见 `repairInFlight` 的注释）。
+    // 静默返回而不是弹提示：玩家连点两下时，本来就只该看到一次结果。
+    if (this.repairInFlight) return;
+    this.repairInFlight = true;
+    // 占位文案与 refreshDialogue 必须落在 try 里面。它们看起来「不可能抛」——
+    // refreshDialogue 只是 getNpc / setText / setTexture，而 'alin' 必然命中——
+    // 但那是「靠上游不抛」，不是「结构上不可能漏锁」。一旦这里抛，finally 覆盖
+    // 不到，repairInFlight 永久为 true，维修按钮从此失效。放进 try 才闭合。
+    try {
+      current.messageSource = 'competition-offline';
+      current.message = '只读观察 → 结构化提案 → 校验…';
+      this.refreshDialogue();
+      const previousResult = this.lastAlinRepairResult;
+      const game = getGame();
+      // 这里以前是 `runAlinRepairScenario(game)`——一个参数都不传，于是这个场景
+      // 里的 `propose` 端口永远返回写死的 repair_gate。用户看到的「AI 维修」其实
+      // 是确定性代码在跑，「模型」全程没有参与决策。
+      //
+      // 现在把模型接进来：模型负责「修不修」，validator 仍独立裁决「能不能修」。
+      // 模型拿不到 GameState，只能看到一份只读观察和维修配方。
+      const result = await runAlinRepairScenario(game, {
+        proposeWithModel: this.buildRepairProposalPort(npc),
+      });
+      this.lastAlinRepairResult = result;
+      this.judgeLatestResult = result;
+      this.refreshJudgeModePanel();
+      // A committed gate or its compatibility initialization must persist even
+      // when the player closed the dialogue before the deterministic step ended.
+      saveToStorage(game);
+      this.refreshInventory();
+      if (!isDialogueFresh(this.currentDialogueSession(), captured)) return;
+      const trust = result.after.npcs[0]?.trust ?? 35;
+      const alreadyCommitted = previousResult?.status === 'executed' && result.status === 'already_open';
+      // 模型说了什么就显示什么。
+      //
+      // 这一段是「模型拒绝」能被玩家看见的地方：以前模型无论说什么，界面上
+      // 都只有「门已打开」或「校验拒绝」两种结果，玩家无从知道阿林其实说过
+      // 「材料不够，我不动」。现在把它原话摆出来，并且**不覆盖**状态标签
+      // ——台词和结果分开显示，避免「他说不修」和「门开了」同时出现时读不懂。
+      const note = this.lastRepairIntentNote?.utterance;
+      const label = alreadyCommitted || result.status === 'already_open'
+        ? '门已打开｜未重复提交'
+        : result.status === 'executed'
+          ? '门已打开｜已提交'
+          : result.validation?.accepted === false && result.validation.detailCode === 'repair_materials_unconfigured'
+            ? '待确认｜缺维修配方'
+            : result.validation?.accepted === false && result.validation.reason === 'low_trust'
+              ? `信任${trust}/70｜拒绝`
+              : '校验拒绝｜未改变';
+      current.message = note ? `${note}\n${label}` : label;
+      current.revision += 1;
+      this.refreshDialogue();
+    } catch {
+      if (!isDialogueFresh(this.currentDialogueSession(), captured)) return;
+      current.message = 'offline-fallback｜规划失败｜游戏状态未改变';
+      current.revision += 1;
+      this.refreshDialogue();
+    } finally {
+      // 放锁必须走 finally：try 里有 `return`（对话已关闭时会提前退出），
+      // 漏了这一步就等于把维修功能永久锁死。
+      this.repairInFlight = false;
+    }
   }
 
   // ── input ──────────────────────────────────────────────────────────────
@@ -2620,6 +4901,7 @@ export class GameScene extends Phaser.Scene {
     this.keyM = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.M);
     this.keyS = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.S);
     this.keyF = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.F);
+    this.keyQ = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.Q);
 
     this.keyE.on('down', () => this.guard('e', this.onInteract), this);
     this.keyEsc.on('down', () => this.guard('esc', this.onEsc), this);
@@ -2633,6 +4915,7 @@ export class GameScene extends Phaser.Scene {
     }, this);
     // OVERHAUL Wave C2: F buys the paid shortcut at the up stairwell.
     this.keyF.on('down', () => this.guard('f', this.tryShortcut), this);
+    this.keyQ.on('down', () => this.guard('q', this.cycleWeaponVisual), this);
     this.cursors.up.on('down', () => this.guard('up', this.onNavUp), this);
     this.cursors.down.on('down', () => this.guard('down', this.onNavDown), this);
   }
@@ -2656,6 +4939,7 @@ export class GameScene extends Phaser.Scene {
       this.dialogueObjects,
       this.encounterObjects,
       this.shelterObjects,
+      this.shelterInputObjects,
     ];
     let found = false;
     for (const group of groups) {
@@ -2676,6 +4960,15 @@ export class GameScene extends Phaser.Scene {
     action.call(this);
   }
 
+  /** Change only the scene-local appearance; never touches GameState or saves. */
+  private cycleWeaponVisual(): void {
+    if (!this.weapon?.active || this.stairClimb || this.pauseOpen) return;
+    this.selectedVisualWeapon = nextWeaponVisual(this.selectedVisualWeapon);
+    this.syncedVisualWeapon = undefined;
+    this.syncWeapon();
+    this.flash(`${weaponVisual(this.selectedVisualWeapon).label}外观（只改变武器显示、挥击和特效）`);
+  }
+
   private unbindInput(): void {
     // removeAllListeners per key rather than off(): the bound handlers above are
     // closures, and Phaser does not re-run field initialisers on a scene restart
@@ -2689,8 +4982,15 @@ export class GameScene extends Phaser.Scene {
     this.keyM?.removeAllListeners();
     this.keyS?.removeAllListeners();
     this.keyF?.removeAllListeners();
+    this.keyQ?.removeAllListeners();
     this.cursors?.up.removeAllListeners();
     this.cursors?.down.removeAllListeners();
+    this.input.off(Phaser.Input.Events.POINTER_UP, this.releaseTouchDirection, this);
+    this.input.off(Phaser.Input.Events.POINTER_UP_OUTSIDE, this.releaseTouchDirection, this);
+    this.game.canvas?.removeEventListener('pointercancel', this.clearTouchDirections);
+    window.removeEventListener('blur', this.clearTouchDirections);
+    document.removeEventListener('visibilitychange', this.clearTouchDirections);
+    this.touchDirectionPointers.clear();
   }
 
   private onToggleMap(): void {
@@ -2908,6 +5208,15 @@ export class GameScene extends Phaser.Scene {
       this.openDialogue(npc);
       return;
     }
+    // The roommates' bunks, after NPCs and before containers: a bed is
+    // furniture, and it should not lose the key to a half-empty locker standing
+    // next to it. The player's own bed is a separate object (drawBed/nearBed) and
+    // is not in this Map, so the two paths cannot both fire.
+    const bunk = this.nearestInteractiveBunk(state);
+    if (bunk) {
+      this.interactWithBunk(state, bunk);
+      return;
+    }
     if (this.nearBed(state)) {
       this.attemptSleep();
       return;
@@ -2920,6 +5229,12 @@ export class GameScene extends Phaser.Scene {
     const zone = currentInteractionZone(state);
     if (zone === 'up') this.changeFloor(1);
     else if (zone === 'down') this.changeFloor(-1);
+    else if (
+      state.currentFloor === Math.max(...PLAYABLE_FLOORS_V01) &&
+      Math.abs(state.player.x - UP_EXIT_X) <= INTERACT_DISTANCE
+    ) {
+      this.flash(`当前开放范围止于第 ${state.currentFloor} 层；右侧楼梯可下行`);
+    }
   }
 
   // ── the paid shortcut (OVERHAUL Wave C2) ─────────────────────────────────
@@ -2928,29 +5243,34 @@ export class GameScene extends Phaser.Scene {
   // fast-travel. The charge happens before the jump, so a broke player never
   // moves.
   private tryShortcut(): void {
+    if (this.stairClimb) {
+      this.flash('楼梯攀爬中，落地后再用近路');
+      return;
+    }
     const state = getGame();
     if (state.status !== 'playing') return;
+    const zone = currentInteractionZone(state);
+    if (zone === 'up' && closedFloorGateForTransition(state, state.currentFloor, state.currentFloor + 1)) {
+      this.flash('上层维修通道封锁：先完成阿林的维修门计划');
+      return;
+    }
     const top = Math.max(...PLAYABLE_FLOORS_V01);
-    if (!shortcutAvailable(state.currentFloor, top)) {
+    const offer = shortcutOffer(state, top);
+    if (!offer) {
       this.flash('这里没有可抄的近路');
       return;
     }
-    const zone = currentInteractionZone(state);
     if (zone !== 'up') {
       this.flash('要走上楼口才能抄近路');
       return;
     }
-    const salt = (state.runSeed ^ (state.day * 7919) ^ (state.currentFloor * 104729)) >>> 0;
-    const skip = Math.min(shortcutSkip(salt), top - state.currentFloor);
-    const price = shortcutPrice(state.currentFloor, skip, timesTaken(state), salt);
-    if (!charge(state, price)) {
-      this.flash(`抄近路要 ${price} 金，你只有 ${state.player.gold}`);
+    if (!charge(state, offer.price)) {
+      this.flash(`抄近路要 ${offer.price} 金，你只有 ${state.player.gold}`);
       return;
     }
     recordShortcut(state);
     // Apply the jump through the same path a stair uses, then walk the rest.
-    const target = Math.min(top, state.currentFloor + skip);
-    while (state.currentFloor < target) {
+    while (state.currentFloor < offer.targetFloor) {
       const r = tryChangeFloor(state, 1);
       if (!r.ok) break;
     }
@@ -2959,7 +5279,12 @@ export class GameScene extends Phaser.Scene {
     this.drawFloor();
     saveToStorage(state);
     this.cameras.main.flash(180, 0, 0, 0);
-    this.flash(`你抄近路跳到了第 ${state.currentFloor} 层（-${price} 金）`);
+    // 抄近路也可能正好落在第 3 层 → 同一套阶段达成判定。
+    if (this.maybeClearChapter1(state)) {
+      playSfx('goal');
+      return;
+    }
+    this.flash(`你抄近路跳到了第 ${state.currentFloor} 层（-${offer.price} 金）`);
     playSfx('goal');
   }
 
@@ -2979,19 +5304,133 @@ export class GameScene extends Phaser.Scene {
   // Returns null when no panel is open, so the world hint can take over.
   private openPanelHint(): string | null {
     const combat = getGame().combat;
-    if (this.encounterOpen && combat) return '↑/↓ 选择 · Enter 出招 · ESC 撤退';
-    if (this.encounterOpen && this.encounter) return '↑/↓ 选择 · Enter 确认 · ESC 离开';
+    if (this.encounterOpen && combat) return '点击选项出招 · ↑/↓ 选择 · Enter 出招 · ESC 撤退';
+    if (this.encounterOpen && this.encounter) return '点击选项执行 · ↑/↓ 选择 · Enter 确认 · ESC 离开';
     if (this.encounterOpen) return '↑/↓ 选择 · Enter 买入 · S 卖出 · ESC 离开';
     if (this.shelterOpen) return getGame().shelterPlan?.resolved ? 'Enter 睡觉 · ESC 返回' : '↑/↓ 选择 · Enter 安排 · ESC 返回';
     if (this.inventoryOpen) return '↑/↓ 选择 · Enter 使用 · I 关闭';
     if (this.craftingOpen) return '↑/↓ 选择 · Enter 制作 · C 关闭';
-    if (this.dialogueOpen) return '↑/↓ 选择 · Enter 确定 · ESC 返回';
+    if (this.dialogueOpen) return '点击选项执行 · ↑/↓ 选择 · Enter 确定 · ESC 返回';
     if (this.pauseOpen) return '↑/↓ 选择 · Enter 确认 · ESC 继续';
     return null;
   }
 
   private nearBed(state: GameState): boolean {
     return state.currentFloor === STARTING_FLOOR && Math.abs(state.player.x - BED_X) <= INTERACT_DISTANCE;
+  }
+
+  // ── the roommates' bunks ──────────────────────────────────────────────
+  // E or a click at arm's length from a bunk. The rules live in LootSystem as
+  // pure functions (seeded RNG — same seed same loot, no Math.random); this is
+  // only the animation, the flash and the teardown when a bed is broken up.
+
+  /** The nearest bunk in reach that is still standing, or null. */
+  private nearestInteractiveBunk(state: GameState): { id: string; x: number; own: boolean } | null {
+    let best: { id: string; x: number; own: boolean } | null = null;
+    let bestDist = INTERACT_DISTANCE;
+    for (const [id, bunk] of this.bunkObjs) {
+      if (isBunkDismantled(state, state.currentFloor, id)) continue;
+      const d = Math.abs(bunk.x - state.player.x);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = { id, x: bunk.x, own: bunk.own };
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Bend over a bunk: search it, or break it up if it has already been searched
+   * today and the bag holds a tool that can.
+   *
+   * Searching is repeatable tomorrow (the key carries the day); breaking it up
+   * is permanent (the key does not). That asymmetry is the whole progression —
+   * a searched bed is a bed you can come back to, a dismantled one is timber.
+   */
+  private interactWithBunk(state: GameState, bunk: { id: string; x: number; own: boolean }): void {
+    if (!isBunkSearched(state, state.currentFloor, bunk.id)) {
+      this.runBunkSearch(state, bunk);
+      return;
+    }
+    // Already searched today. Dismantling is the next step, not a mis-tap: it
+    // is only offered when the bag can actually do it, and otherwise the answer
+    // is "come back tomorrow" rather than a silent no-op.
+    if (!bunkDismantleTool(state.player.inventory)) {
+      this.flash('这张床今天已经翻过了，明天再来');
+      return;
+    }
+    this.runBunkDismantle(state, bunk);
+  }
+
+  private runBunkSearch(state: GameState, bunk: { id: string; x: number }): void {
+    const result = searchBunk(state, state.currentFloor, bunk.id);
+    if (result.already) {
+      this.flash('今天已经翻过这张床了');
+      return;
+    }
+    saveToStorage(state);
+    this.refreshInventory();
+    // 420ms against the container's own clip: bending over a mattress is the
+    // same motion as bending into a locker, so it gets the same pose and the
+    // same hold.
+    this.playActionAnim(searchAnimKey(this.metaSelectedCharacter()), 420);
+    if (result.took.length > 0) {
+      playSfx('pickup');
+      playFx(this, 'collect-burst', bunk.x, PLAYER_FEET_Y - 50, LIGHT_DEPTH);
+      this.flash(`翻到 ${result.took.map((s) => `${getItem(s.itemId).displayName}×${s.quantity}`).join('、')}（-${BUNK_SEARCH_COST} 分钟）`);
+    } else if (result.full) {
+      // The roll was not spent — the bag was too full to take a single thing.
+      // Say so, because "nothing here" and "nowhere to put it" are different
+      // messages and the fix (clear a slot, come back today) is different too.
+      this.flash('背包已满：翻出来的东西放不下，先腾包');
+    } else {
+      this.flash('床垫下面只有灰和一根断头发');
+    }
+    this.chargeTime(BUNK_SEARCH_COST);
+  }
+
+  private runBunkDismantle(state: GameState, bunk: { id: string; x: number }): void {
+    const result = dismantleBunk(state, state.currentFloor, bunk.id);
+    if (!result.ok) {
+      this.flash(result.reason ?? '拆不了这张床');
+      return;
+    }
+    saveToStorage(state);
+    this.refreshInventory();
+    this.removeBunk(bunk.id);
+    // Heavier than a search: the frame comes apart and the boards land. 520ms
+    // of the same clip reads as a longer, harder version of the same motion.
+    this.playActionAnim(searchAnimKey(this.metaSelectedCharacter()), 520);
+    playSfx('chest');
+    playFx(this, 'collect-burst', bunk.x, PLAYER_FEET_Y - 40, LIGHT_DEPTH);
+    this.flash(`拆了床，得到 ${result.took.map((s) => `${getItem(s.itemId).displayName}×${s.quantity}`).join('、')}（-${BUNK_DISMANTLE_COST} 分钟）`);
+    this.chargeTime(BUNK_DISMANTLE_COST);
+  }
+
+  /**
+   * The bed is gone: destroy what drew it, drop its "Z z" from the breathing
+   * queue and unregister the hot zone.
+   *
+   * The sleeping body is not a separate object — it is part of the bunk sprite
+   * — so removing the bunk removes the person in it, which is the intended
+   * reading: you took the bed apart, they moved.
+   */
+  private removeBunk(id: string): void {
+    const bunk = this.bunkObjs.get(id);
+    if (!bunk) return;
+    for (const o of bunk.objects) o.destroy();
+    const dropped = new Set(bunk.objects);
+    this.dormSleepers = this.dormSleepers.filter((s) => !dropped.has(s.obj));
+    this.floorObjects = this.floorObjects.filter((o) => !dropped.has(o));
+    this.bunkObjs.delete(id);
+  }
+
+  /** What the foot bar says in reach of a bunk, or null when there is none. */
+  private bunkHint(state: GameState): string | null {
+    const bunk = this.nearestInteractiveBunk(state);
+    if (!bunk) return null;
+    if (!isBunkSearched(state, state.currentFloor, bunk.id)) return '按 E 搜刮床铺';
+    return bunkDismantleTool(state.player.inventory) ? '按 E 拆解床铺（撬棍）' : '这张床今天翻过了';
   }
 
   private attemptSleep(): void {
@@ -3020,7 +5459,9 @@ export class GameScene extends Phaser.Scene {
     for (const object of this.shelterObjects) {
       if (object !== this.shelterMarker) object.destroy();
     }
+    this.shelterInputObjects.forEach((object) => object.destroy());
     this.shelterObjects = [];
+    this.shelterInputObjects = [];
     this.shelterMarker.setVisible(false);
   }
 
@@ -3028,10 +5469,12 @@ export class GameScene extends Phaser.Scene {
     for (const object of this.shelterObjects) {
       if (object !== this.shelterMarker) object.destroy();
     }
+    this.shelterInputObjects.forEach((object) => object.destroy());
     this.shelterObjects = [];
+    this.shelterInputObjects = [];
     const state = getGame();
     const { width, height } = this.viewSize();
-    const panelW = 500;
+    const panelW = this.panelWidthFor(500);
     const panelH = 300;
     const cx = width / 2;
     const cy = height / 2;
@@ -3041,19 +5484,40 @@ export class GameScene extends Phaser.Scene {
     const resolved = state.shelterPlan?.resolved === true;
 
     this.shelterObjects.push(...buildPanel(this, cx, cy, panelW, panelH, 'green', depth));
+    // The shelter is modal: outside clicks must not reach world interactions.
+    const clickShield = this.add
+      .zone(cx, cy, width, height)
+      .setInteractive()
+      .setDepth(depth + 4)
+      .setScrollFactor(0);
+    clickShield.on('pointerdown', () => undefined);
+    this.shelterInputObjects.push(clickShield);
     this.shelterObjects.push(...buildPanelHeader(this, left, top, panelW, '夜间安排 · 宿舍', UI.good, depth + 5));
-    this.shelterObjects.push(...buildPanelWell(this, left + 12, top + 28, panelW - 24, 44, depth + 5));
+    // The well is 72px tall, not 44px: the stress line quotes the newest diary
+    // entry, which is a whole Chinese sentence, and with the character-level
+    // wrap below the longest real entry needs three lines of 20px. The old
+    // 44px well held exactly two, so the third line had nowhere to go.
+    this.shelterObjects.push(...buildPanelWell(this, left + 12, top + 28, panelW - 24, 72, depth + 5));
     const stress = Math.round(state.player.stress ?? 20);
     const latest = recentDiary(state, 1)[0];
     this.shelterObjects.push(
-      this.add.text(left + 24, top + 40, `压力 ${stress}/100${latest ? ` · 上次：${latest.message}` : ' · 今天还没有记录'}`, {
-        fontFamily: 'monospace',
+      this.add.text(left + 24, top + 30, `压力 ${stress}/100${latest ? ` · 上次：${latest.message}` : ' · 今天还没有记录'}`, {
+        fontFamily: FONT_FAMILY,
         fontSize: `${TYPE.caption}px`,
         color: hex(stress >= 70 ? TEXT.warn : TEXT.primary),
-        wordWrap: { width: panelW - 48 },
-      }).setOrigin(0, 0.5).setDepth(depth + 6),
+        // Phaser's default wrap only breaks on spaces, and Chinese has none,
+        // so the quoted diary sentence stayed on one line: 460px against a
+        // 452px wrap box (8px over), and 520px / 56px past the well's right
+        // edge for the longest real entry — it left the panel. The
+        // character-level wrap breaks it at the wrap width instead.
+        wordWrap: { width: panelW - 48, useAdvancedWrap: true },
+        // maxLines used to be 2, which silently deleted the third line — a
+        // whole sentence — instead of showing it. The well now holds three
+        // lines, so the cap matches what can actually be shown.
+        maxLines: 3,
+      }).setOrigin(0, 0).setDepth(depth + 6),
     );
-    const rowsTop = top + 80;
+    const rowsTop = top + 110;
     for (const [index, row] of SHELTER_ROWS.entries()) {
       const objects = buildListRow(this, left + 16, rowsTop + index * 26, panelW - 32, depth + 6, {
         label: row.label,
@@ -3067,15 +5531,55 @@ export class GameScene extends Phaser.Scene {
         placeMarker(this.shelterMarker, label);
         this.shelterMarker.setDepth(depth + 8).setVisible(true).setScrollFactor(0);
       }
+      const hitArea = this.add
+        .zone(cx, rowsTop + index * 26 + 13, panelW - 32, 26)
+        .setInteractive({ useHandCursor: true })
+        .setDepth(depth + 9)
+        .setScrollFactor(0);
+      hitArea.on('pointerdown', () => {
+        if (!this.shelterOpen || getGame().shelterPlan?.resolved) return;
+        this.shelterSelected = index;
+        this.activateShelterChoice();
+      });
+      this.shelterInputObjects.push(hitArea);
     }
-    this.shelterObjects.push(
-      this.add.text(cx, top + panelH - 14, resolved ? 'Enter 睡觉 · ESC 返回' : '↑/↓ 选择 · Enter 安排 · ESC 返回', {
-        fontFamily: 'monospace',
+    if (resolved) {
+      const sleepX = left + panelW * 0.28;
+      const returnX = left + panelW * 0.72;
+      this.shelterObjects.push(
+        this.add.text(sleepX, top + panelH - 24, '点击睡觉', {
+          fontFamily: FONT_FAMILY,
+          fontSize: `${TYPE.caption}px`,
+          color: hex(PALETTE.clothHigh),
+        }).setOrigin(0.5).setDepth(depth + 6),
+        this.add.text(returnX, top + panelH - 24, '点击返回', {
+          fontFamily: FONT_FAMILY,
+          fontSize: `${TYPE.caption}px`,
+          color: hex(PALETTE.clothHigh),
+        }).setOrigin(0.5).setDepth(depth + 6),
+      );
+      for (const [x, action] of [[sleepX, () => this.activateShelterChoice()], [returnX, () => this.closeShelter()]] as const) {
+        const hitArea = this.add
+          .zone(x, top + panelH - 24, panelW * 0.36, 28)
+          .setInteractive({ useHandCursor: true })
+          .setDepth(depth + 9)
+          .setScrollFactor(0);
+        hitArea.on('pointerdown', () => {
+          if (this.shelterOpen && getGame().shelterPlan?.resolved) action();
+        });
+        this.shelterInputObjects.push(hitArea);
+      }
+    } else {
+      this.shelterObjects.push(this.add.text(cx, top + panelH - 22, '点击选项安排 · ↑/↓ 选择 · Enter 安排 · ESC 返回', {
+        fontFamily: FONT_FAMILY,
         fontSize: `${TYPE.caption}px`,
         color: hex(PALETTE.clothHigh),
-      }).setOrigin(0.5).setDepth(depth + 6),
-    );
+      }).setOrigin(0.5).setDepth(depth + 6));
+    }
     this.shelterObjects.push(this.shelterMarker);
+    // Frame, text, summary, footer and hit areas stay at screen coordinates.
+    lockToScreen(this.shelterObjects);
+    lockToScreen(this.shelterInputObjects);
     this.assertPanelContent('shelter', this.shelterObjects);
   }
 
@@ -3195,13 +5699,16 @@ export class GameScene extends Phaser.Scene {
 
   private changeFloor(direction: 1 | -1): void {
     if (this.stairClimb) return;
-    const traversal = stairTraversalFor(getGame(), direction);
+    const state = getGame();
+    const traversal = stairTraversalFor(state, direction);
     if (!traversal) {
-      this.flash(direction === 1 ? '已到顶层' : '已到尽头');
+      const gate = closedFloorGateForTransition(state, state.currentFloor, state.currentFloor + direction);
+      this.flash(gate ? `上层维修通道封锁：先协助阿林修复门禁（第 ${gate.toFloor} 层未开放）` : direction === 1 ? '已到顶层' : '已到尽头');
       return;
     }
     this.speedX = 0;
     this.stairClimb = { ...traversal, elapsedMs: 0 };
+    this.setFloorCameraBounds(state.currentFloor, this.stairClimb);
     this.player.setFlipX(direction < 0);
     this.player.play(walkAnimKey(this.metaSelectedCharacter()), true);
     this.player.anims.timeScale = 1.25;
@@ -3221,14 +5728,19 @@ export class GameScene extends Phaser.Scene {
       (shadow as Phaser.GameObjects.Rectangle).setPosition(pose.x, pose.y + 2);
     }
     if (this.playerLight) this.playerLight.setPosition(pose.x, pose.y - 40);
+    // The climb moves the sprite directly, outside the walking path, so the
+    // crowbar has to be told again or it hangs in the air at the stair mouth
+    // while the survivor slides up it.
+    this.syncWeapon();
     if (pose.progress < 1) return;
 
     const state = getGame();
     const result = completeStairTraversal(state, climb);
     this.stairClimb = undefined;
     if (!result.ok) {
+      this.setFloorCameraBounds(state.currentFloor);
       this.player.setPosition(state.player.x, PLAYER_FEET_Y);
-      this.flash(result.reason === 'top' ? '已到顶层' : '已到尽头');
+      this.flash(result.reason === 'top' ? '已到顶层' : result.reason === 'gate_locked' ? '上层维修通道已封锁：请先修复门禁' : '已到尽头');
       return;
     }
 
@@ -3246,7 +5758,30 @@ export class GameScene extends Phaser.Scene {
     // follow the player across the stairwell.
     if (state.worldEvents.activeEvent?.source === 'dwell') state.worldEvents.activeEvent = null;
     saveToStorage(state);
+    // 第 1 章达成（修好线路、抵达第 3 层）→ 阶段达成卡接管这一屏。
+    if (this.maybeClearChapter1(state)) return;
     this.flash(`到达第 ${state.currentFloor} 层 · 已从楼梯落地`);
+  }
+
+  /**
+   * 第 1 章达成：门禁修好后抵达第 3 层 → 弹一次阶段达成卡。
+   *
+   * 这是**阶段里程碑**，不是胜利：`status` 不会被改成 'won'，正式胜利条件
+   * 仍是抵达第 100000 层（docs/GAME_DESIGN_LOCK.md 最高设计权威）。
+   * `once` 语义保证只弹一次：再上一次楼不再弹（flag 已经置位）。
+   *
+   * 判定本身在 `systems/chapters.ts`（纯函数，可单测）；场景层只负责
+   * 「弹卡」这一有画面的部分。
+   */
+  private maybeClearChapter1(state: GameState): boolean {
+    if (!clearChapter1(state)) return false;
+    saveToStorage(state);
+    this.scene.start('End', {
+      mode: 'chapter',
+      title: '第 1 章完成',
+      subtitle: `线路恢复，抵达第 ${CHAPTER1_CLEAR_FLOOR} 层`,
+    });
+    return true;
   }
 
   // B3-15: rolls dwell pressure and applies the outcome. Pure logic lives in
@@ -3267,6 +5802,7 @@ export class GameScene extends Phaser.Scene {
         type: 'wanderer',
         floor: state.currentFloor,
         source: 'dwell',
+        status: 'active',
         message: outcome.message,
       };
       state.worldEvents.history.push(`day${state.day}:dwell`);
@@ -3294,27 +5830,45 @@ export class GameScene extends Phaser.Scene {
 
   // ── frame ──────────────────────────────────────────────────────────────
   override update(_time: number, delta: number): void {
+    this.refreshTouchControlVisibility();
     this.refreshBagFullWarning();
+    // The sleeping roommates breathe on wall-clock time, not on game time: a
+    // paused game still has people asleep in the room. Above the panel
+    // early-return so opening the bag does not freeze them mid-breath.
+    this.updateDormSleepers(this.time.now);
+    // The crowbar is stepped here, above the panel early-return.
+    //
+    // A fight holds encounterOpen for its whole duration and this method bails
+    // out on that flag, so the weapon was only ever synced while walking - which
+    // is precisely when it is slung and static. The swing happens in a panel, so
+    // it stayed slung across the back through the entire attack.
+    this.syncWeapon();
     if (this.stairClimb) {
       this.updateStairClimb(delta);
       return;
     }
-    if (this.inventoryOpen || this.craftingOpen || this.dialogueOpen || this.pauseOpen || this.encounterOpen || this.shelterOpen) return;
+    if (this.inventoryOpen || this.craftingOpen || this.dialogueOpen || this.pauseOpen || this.encounterOpen || this.shelterOpen) {
+      const panelHint = this.openPanelHint() ?? '';
+      this.hintText.setText(panelHint).setVisible(panelHint.length > 0 && !(this.portraitMode && this.bagFullShown));
+      if (this.portraitMode) this.fitHudLine(this.hintText, this.portraitWidth - 24);
+      return;
+    }
     const state = getGame();
 
-    // B3-01 D9: a rejected write used to be silent, so a full disk or a private
-    // window lost the run without a word. The count only grows, so comparing it
-    // against what we last saw turns any failed save — autosave, craft, trade,
-    // sleep, floor change — into exactly one warning.
-    const failures = saveFailureCount();
-    if (failures > this.lastSaveFailures) {
-      this.lastSaveFailures = failures;
+    // B3-01 D9: a rejected write used to be silent. Autosave retries every few
+    // frames, so warn once per uninterrupted failure period rather than letting
+    // each rejected retry restart the same flash indefinitely.
+    const failureEpisodes = saveFailureEpisodeCount();
+    if (failureEpisodes > this.lastSaveFailureEpisodes) {
+      this.lastSaveFailureEpisodes = failureEpisodes;
       this.flash('存档失败：进度不会被保留（浏览器存储不可用）');
     }
 
     let dir = 0;
     if (this.cursors?.left.isDown || this.wasd?.left.isDown) dir -= 1;
     if (this.cursors?.right.isDown || this.wasd?.right.isDown) dir += 1;
+    for (const direction of this.touchDirectionPointers.values()) dir += direction === 'left' ? -1 : 1;
+    dir = Phaser.Math.Clamp(dir, -1, 1);
     // The speed is ramped rather than switched, so a tap of the key moves a
     // shorter distance than it used to and the run feels like it has weight.
     // OVERHAUL: an empty energy tank slows the walk (0.75x), so "how far can I
@@ -3324,14 +5878,7 @@ export class GameScene extends Phaser.Scene {
     this.speedX = stepHorizontalSpeed(this.speedX, dir, delta) * moveSpeedFactor(state.player) * moveSpeedMult(state.relics ?? []);
     const dx = this.speedX * (delta / 1000);
     if (dx !== 0) movePlayerX(state, dx);
-    this.player.x = state.player.x;
-    // The shadow is its own objects (three stacked ellipses), so it has to be
-    // carried along instead of being a child of the sprite.
-    for (const o of this.playerShadow) (o as Phaser.GameObjects.Rectangle).x = state.player.x;
-    // The carry light rides with the player for the same reason the shadow does:
-    // it is not a child of the sprite, and it is what keeps the floor readable
-    // once night falls.
-    if (this.playerLight) this.playerLight.x = state.player.x;
+    this.syncPlayerWorldObjects(state.player.x, STAIR_START_Y);
 
     // The walk cycle carries all the vertical motion now — the poses' own hip
     // bob, not a sine wave bolted on top. What is left to do here is pick the
@@ -3355,6 +5902,14 @@ export class GameScene extends Phaser.Scene {
       if (rolled.event.type === 'wanderer') playSfx('danger');
       this.flash(rolled.event.message);
     }
+    // 首章：停电危机。放在夜晚事件之后、dwell pressure 之前——它要在时间推进
+    // 之后才知道要不要跨天过期，又必须早于 dwell 的「单事件槽位」判定，才能
+    // 保证自己是独立剧情线、不去抢 `worldEvents.activeEvent`。
+    this.syncBlackoutOnTick(state);
+    // AI-06：NPC 自主 tick。放在危机同步之后——阶段变了，这一轮才知道该发生
+    // 什么。触发与节流都在模块内部判，这里每帧问一次是廉价的（不满足条件就
+    // 直接返回，不会调用模型）。
+    this.updateNpcAutonomy(state);
     // B3-15: dwell pressure — the longer the player lingers on one floor, the
     // more likely the next roll is teeth. Runs after the night roll so a night
     // event already occupying the day's slot suppresses the prowler (an
@@ -3479,46 +6034,54 @@ export class GameScene extends Phaser.Scene {
 
     this.autoPickup();
 
-    // OVERHAUL interaction: the hint used to describe the WORLD even while a
-    // panel covered it, so the bar read "按 E 查看问号点" underneath an open
-    // inventory - it promised an interaction the player could not perform and
-    // said nothing about the one they were in. A panel owns the bar now.
-    const panelHint = this.openPanelHint();
-    if (panelHint !== null) {
-      this.hintText.setText(panelHint);
+    // E handles a nearby encounter before any NPC, bed or container. The hint
+    // must follow the same priority, and the trader is not a question mark.
+    const spot = this.nearestEncounterSpot();
+    if (spot) {
+      this.setInteractionHint(spot === 'shop' ? '按 E 与行商交易' : '按 E 查看问号点');
       return;
     }
 
     if (this.nearBed(state)) {
-      this.hintText.setText(isNight(state.gameMinuteOfDay) ? '按 E 安排夜间行动' : '床位 · 20:00 后可安排夜间行动');
+      this.setInteractionHint(isNight(state.gameMinuteOfDay) ? '按 E 安排夜间行动' : '床位 · 20:00 后可安排夜间行动');
+      return;
+    }
+    // The bunk hint has to follow the same priority the key does, or the bar
+    // advertises a container the key will not open.
+    const bunkHint = this.bunkHint(state);
+    if (bunkHint) {
+      this.setInteractionHint(bunkHint);
       return;
     }
     if (this.nearCraftStation(state)) {
-      this.hintText.setText('按 C 制作');
+      this.setInteractionHint('按 C 制作');
       return;
     }
     if (this.nearestNpc(state)) {
-      this.hintText.setText('按 E 对话');
+      this.setInteractionHint('按 E 对话');
       return;
     }
     if (event?.type === 'leak' && state.currentFloor === event.floor) {
-      this.hintText.setText('此地漏水，地面物资受潮');
+      this.setInteractionHint('此地漏水，地面物资受潮');
       return;
     }
     const container = this.nearestContainer();
     const zone = currentInteractionZone(state);
-    if (this.nearestEncounterSpot()) this.hintText.setText('按 E 查看问号点');
-    else if (container) this.hintText.setText(`按 E 打开 ${container.label}`);
-    // OVERHAUL Wave C2: the up stairwell advertises the paid shortcut, priced
-    // live so the player can decide before spending.
-    else if (zone === 'up' && shortcutAvailable(state.currentFloor, Math.max(...PLAYABLE_FLOORS_V01))) {
-      const salt = (state.runSeed ^ (state.day * 7919) ^ (state.currentFloor * 104729)) >>> 0;
-      const price = shortcutPrice(state.currentFloor, shortcutSkip(salt), timesTaken(state), salt);
-      this.hintText.setText(`按 E 上楼 · F 抄近路（${price} 金）`);
+    if (container) this.setInteractionHint(`按 E 打开 ${container.label}`);
+    // OVERHAUL Wave C2: advertise the same capped offer that F will purchase.
+    else if (zone === 'up' && closedFloorGateForTransition(state, state.currentFloor, state.currentFloor + 1)) {
+      this.setInteractionHint('上层维修通道封锁 · 先协助阿林修复门禁');
     }
-    else if (zone === 'up') this.hintText.setText('按 E 上楼');
-    else if (zone === 'down') this.hintText.setText('按 E 下楼');
-    else this.hintText.setText('A/D 或 ←/→ 移动 · E 交互 · I 背包 · ESC 菜单');
+    else if (zone === 'up') {
+      const offer = shortcutOffer(state, Math.max(...PLAYABLE_FLOORS_V01));
+      this.setInteractionHint(offer ? `按 E 上楼 · F 抄近路（${offer.price} 金）` : '按 E 上楼');
+    }
+    else if (zone === 'down') this.setInteractionHint('按 E 下楼');
+    else if (
+      state.currentFloor === Math.max(...PLAYABLE_FLOORS_V01) &&
+      Math.abs(state.player.x - UP_EXIT_X) <= INTERACT_DISTANCE
+    ) this.setInteractionHint(`当前开放范围止于第 ${state.currentFloor} 层；右侧楼梯按 E 下行`);
+    else this.setInteractionHint('A/D 或 ←/→ 移动 · E 交互 · I 背包 · C 制作 · M 地图 · Q 切换武器外观（仅视觉） · ESC 菜单');
   }
 
   // The wanderer only haunts its own floor; it is slower than the player and
@@ -3526,74 +6089,146 @@ export class GameScene extends Phaser.Scene {
   // B3-15: a dwell-rolled wanderer acts day or night — the pressure comes from
   // lingering, not from the clock, so gating it on night would let a player
   // idle safely until dark.
+  private wandererEventKeyFor(state: GameState, event: ActiveEvent): string {
+    return `${state.day}:${event.source ?? 'night'}:${event.floor ?? -1}:${state.worldEvents.dwell?.rolls ?? 0}`;
+  }
+
+  private wandererSituation(state: GameState, event: ActiveEvent): WandererSituation {
+    const x = this.wanderer?.x ?? (state.player.x < FLOOR_WIDTH / 2 ? FLOOR_WIDTH - 48 : 48);
+    const ai = this.wandererAI;
+    return {
+      eventType: 'wanderer',
+      eventSource: event.source ?? 'night',
+      eventStatus: eventStatus(event) ?? 'active',
+      playerHp: state.player.hp,
+      playerX: state.player.x,
+      npcX: x,
+      distance: Math.abs(x - state.player.x),
+      motionState: this.wandererIntent === 'flee' ? 'fleeing' : ai?.state ?? 'stalking',
+      lungeMsLeft: ai?.lungeMsLeft ?? 0,
+      cooldownMsLeft: ai?.cooldownMsLeft ?? 0,
+      recentEncounter: this.wandererLastEncounter || undefined,
+    };
+  }
+
+  private recordWandererMemory(kind: 'attack' | 'flee' | 'observed' | 'player_attack', summary: string): void {
+    if (!aiNpcConfig().enabled) return;
+    const state = getGame();
+    const next = recordMemory(this.npcStateForWanderer(), {
+      day: state.day,
+      minute: state.gameMinuteOfDay,
+      kind,
+      actor: 'player',
+      summary,
+    });
+    saveNpcState(state, 'wanderer', next);
+  }
+
+  private npcStateForWanderer(): NpcPersistedState {
+    return loadNpcState(getGame(), 'wanderer') ?? createNpcState('hostile');
+  }
+
+  private requestWandererIntent(state: GameState, event: ActiveEvent): void {
+    const cfg = aiNpcConfig();
+    if (!cfg.enabled || eventStatus(event) === 'resolved' || !this.wanderer) return;
+    const token = this.wandererAutonomy.begin();
+    if (token === null) return;
+    const key = this.wandererEventKey;
+    const situation = this.wandererSituation(state, event);
+    void decideWandererIntent(state, this.npcStateForWanderer(), situation, createWandererDecisionConfig(cfg)).then((decision) => {
+      const current = getGame().worldEvents.activeEvent;
+      if (!this.wandererAutonomy.isCurrent(token) || !this.wanderer || !current || current.type !== 'wanderer') return;
+      if (this.wandererEventKey !== key || getGame().currentFloor !== current.floor || eventStatus(current) === 'resolved') return;
+      if (decision.intent === 'flee' || decision.intent === 'attack') {
+        this.wandererIntent = decision.intent;
+        setEventStatus(current, decision.intent);
+        this.wandererLastEncounter = decision.intent === 'flee' ? '它判断继续接近不划算，转身撤退。' : '它判断这里仍然是可攻击窗口。';
+      }
+    }).finally(() => this.wandererAutonomy.finish(token));
+  }
+
+  private resolveWandererFlee(state: GameState, event: ActiveEvent): void {
+    setEventStatus(event, 'resolved');
+    this.wandererLastEncounter = '巡游体主动撤退，威胁暂时解除。';
+    this.recordWandererMemory('flee', this.wandererLastEncounter);
+    this.wandererAutonomy.cancel();
+    saveToStorage(state);
+    this.flash(this.wandererLastEncounter);
+  }
+
   private updateWanderer(delta: number): void {
     const state = getGame();
     const event = state.worldEvents.activeEvent;
     const active =
       event?.type === 'wanderer' &&
+      typeof event.floor === 'number' &&
+      event.floor >= WANDERER_MIN_SPAWN_FLOOR &&
+      eventStatus(event) !== 'resolved' &&
       state.currentFloor === event.floor &&
       (isNight(state.gameMinuteOfDay) || event.source === 'dwell');
     if (!active) {
+      if (this.wanderer || this.wandererEventKey) this.wandererAutonomy.cancel();
       if (this.wanderer) {
-        this.wanderer.destroy();
         this.wanderer.destroy();
         this.wandererGlow?.destroy();
         this.wandererGlow = undefined;
         this.wanderer = undefined;
         this.wandererAI = undefined;
       }
+      this.wandererEventKey = '';
+      this.wandererIntent = 'attack';
       return;
     }
+    const key = this.wandererEventKeyFor(state, event);
     if (!this.wanderer) {
       const spawnX = state.player.x < FLOOR_WIDTH / 2 ? FLOOR_WIDTH - 48 : 48;
-      this.wanderer = this.add
-        .sprite(spawnX, PLAYER_FEET_Y, walkSheetKey('wanderer'))
-        .setOrigin(0.5, 1)
-        .setDepth(ACTOR_DEPTH);
+      this.wanderer = this.add.sprite(spawnX, PLAYER_FEET_Y, walkSheetKey('wanderer')).setOrigin(0.5, 1).setDepth(ACTOR_DEPTH);
       this.wanderer.play(walkAnimKey('wanderer'));
       this.wandererAI = freshWandererAI(spawnX);
-      // A THREAT YOU CANNOT SEE IS NOT A THREAT, IT IS A PUNISHMENT.
-      //
-      // The wanderer is deliberately thin (bulk 0.6, a 16px torso) and it only
-      // comes out at night, which is the darkest the game gets. A dim red pool
-      // under it is enough to make it findable across the corridor without
-      // lighting it up: it reads as something wrong in the room rather than as a
-      // character, which is what it should be.
+      this.wandererEventKey = key;
+      this.wandererIntent = eventStatus(event) === 'flee' ? 'flee' : 'attack';
+      this.wandererLastEncounter = '';
       this.wandererGlow = addGlow(this, spawnX, PLAYER_FEET_Y - 8, 34, 0.42, LIGHT_DEPTH);
+      if (eventStatus(event) === 'active') this.requestWandererIntent(state, event);
     }
-    const ai = this.wandererAI;
-    // OVERHAUL: the state machine drives the speed. Standing within its range
-    // for a second and a half earns a 2.2x lunge — the walk-away escape still
-    // works, but standing still is now genuinely fatal, which is the whole
-    // point of the rework (B3-06 measured the old "only kills the stationary"
-    // as a design bug, not a feature).
-    ai!.selfX = this.wanderer.x;
-    if (this.wandererGlow) this.wandererGlow.x = this.wanderer.x;
-    const step = stepWandererAI(ai!, state.player.x, delta);
-    const dir = Math.sign(state.player.x - this.wanderer.x);
-    if (dir !== 0) this.wanderer.x += dir * WANDERER_SPEED * step.speedMultiplier * (delta / 1000);
-    // The sheet is drawn facing right, so a thing that walks left must be
-    // flipped or it moonwalks at the player. The player sprite has done this
-    // since the beginning; the wanderer never did.
-    if (dir !== 0) this.wanderer.setFlipX(dir < 0);
-    // A lunge hit lands double: the wind-up is the tell, the lunge is the bill.
-    const damage = ai!.state === 'lunge' ? WANDERER_DAMAGE * 2 : WANDERER_DAMAGE;
-    if (Math.abs(this.wanderer.x - state.player.x) <= 12 && this.time.now - this.wandererHitAt >= WANDERER_HIT_COOLDOWN_MS) {
+    const ai = this.wandererAI!;
+    const previousState = ai.state;
+    ai.selfX = this.wanderer!.x;
+    if (this.wandererGlow) this.wandererGlow.x = this.wanderer!.x;
+    const step = stepWandererAI(ai, state.player.x, delta, this.wandererIntent);
+    const toward = Math.sign(state.player.x - this.wanderer!.x);
+    const dir = step.direction === 'away-from-player' ? -toward : toward;
+    if (dir !== 0) this.wanderer!.x = Math.max(0, Math.min(FLOOR_WIDTH, this.wanderer!.x + dir * WANDERER_SPEED * step.speedMultiplier * (delta / 1000)));
+    if (dir !== 0) this.wanderer!.setFlipX(dir < 0);
+
+    if (this.wandererIntent === 'flee') {
+      const safe = Math.abs(this.wanderer!.x - state.player.x) >= WANDERER_FLEE_SAFE_DISTANCE;
+      const atExit = this.wanderer!.x <= WANDERER_FLEE_EXIT_MARGIN || this.wanderer!.x >= FLOOR_WIDTH - WANDERER_FLEE_EXIT_MARGIN;
+      if (safe || atExit) {
+        this.resolveWandererFlee(state, event);
+        return;
+      }
+    }
+
+    // Re-open a decision only after an attack cycle reaches cooldown; never
+    // issue parallel requests for one event.
+    if (this.wandererIntent === 'attack' && previousState !== ai.state && ai.state === 'cooldown') {
+      setEventStatus(event, 'active');
+      this.requestWandererIntent(state, event);
+    }
+
+    const damage = ai.state === 'lunge' ? WANDERER_DAMAGE * 2 : WANDERER_DAMAGE;
+    if (this.wandererIntent === 'attack' && ai.state !== 'fleeing' && Math.abs(this.wanderer!.x - state.player.x) <= 12 && this.time.now - this.wandererHitAt >= WANDERER_HIT_COOLDOWN_MS) {
       this.wandererHitAt = this.time.now;
       state.player.hp = Math.max(0, state.player.hp - damage);
-      // AND IT LEAVES A WOUND. A hit used to be HP leaving and nothing else, so
-      // the only thing wrong with you afterwards was a smaller number. Now every
-      // hit opens a wound that outlasts it, and a lunge opens a deeper one — the
-      // ailment is what makes the night cost something the next day too.
-      inflict(state, 'wound', ai!.state === 'lunge' ? 55 : 30, absoluteMinute(state));
+      this.recordWandererMemory('attack', `巡游体在第${state.currentFloor}层攻击了玩家，造成${damage}点伤害。`);
+      inflict(state, 'wound', ai.state === 'lunge' ? 55 : 30, absoluteMinute(state));
       this.refreshStats();
       this.playActionAnim(hurtAnimKey('player'), 400);
       playSfx('hurt');
+      this.flashPlayerHurt();
       this.cameras.main.shake(160, 0.008);
-      this.cameras.main.flash(140, 230, 109, 99); // red damage flash
-      // AND THE FLOOR TAKES IT. The lunge was a number changing and a red screen
-      // wash; the slam puts the impact on the ground where the two of them are
-      // standing, and a lunge lands harder than a walk-by.
+      this.cameras.main.flash(140, 230, 109, 99);
       playFx(this, 'ground-slam', state.player.x, PLAYER_FEET_Y - 6, LIGHT_DEPTH);
       this.flash(`被巡游体击中！HP -${damage}，快回宿舍或换层！`);
       if (state.player.hp <= 0) state.status = 'lost';

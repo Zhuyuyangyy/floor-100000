@@ -153,6 +153,89 @@ export const ENV_FILES: Record<string, string> = {
   [SIT_B_KEY]: 'dorm/sit-b.png',
   [UNDERBED_A_KEY]: 'dorm/underbed-a.png',
   [UNDERBED_B_KEY]: 'dorm/underbed-b.png',
+
+  // ── the wall detail pack (restored 2026-12-02) ───────────────────────────
+  //
+  // These 54 files came back from integrate/sprint-01 after they were lost in
+  // the deploy-line branch. Their absence was silent: buildWallDressing guards
+  // every fixture with `if (!scene.textures.exists(key)) continue`, so with no
+  // files on disk the wall fell back to 30 rectangles and the room measured
+  // fine while looking empty.
+  //
+  // 18 wall bands: six tiers x three variants (a normal / b worn / c accident).
+  // The variant is `floor % 3`, so two neighbouring floors never share a wall -
+  // 18 files buy "every floor looks different" without 55.
+  'env-wall-slum-a': 'walls/wall-slum-a.png',
+  'env-wall-slum-b': 'walls/wall-slum-b.png',
+  'env-wall-slum-c': 'walls/wall-slum-c.png',
+  'env-wall-dorm-a': 'walls/wall-dorm-a.png',
+  'env-wall-dorm-b': 'walls/wall-dorm-b.png',
+  'env-wall-dorm-c': 'walls/wall-dorm-c.png',
+  'env-wall-industry-a': 'walls/wall-industry-a.png',
+  'env-wall-industry-b': 'walls/wall-industry-b.png',
+  'env-wall-industry-c': 'walls/wall-industry-c.png',
+  'env-wall-commercial-a': 'walls/wall-commercial-a.png',
+  'env-wall-commercial-b': 'walls/wall-commercial-b.png',
+  'env-wall-commercial-c': 'walls/wall-commercial-c.png',
+  'env-wall-vip-a': 'walls/wall-vip-a.png',
+  'env-wall-vip-b': 'walls/wall-vip-b.png',
+  'env-wall-vip-c': 'walls/wall-vip-c.png',
+  'env-wall-core-a': 'walls/wall-core-a.png',
+  'env-wall-core-b': 'walls/wall-core-b.png',
+  'env-wall-core-c': 'walls/wall-core-c.png',
+
+  // Six floor bands, one per tier.
+  'env-floor-slum': 'floors/floor-slum.png',
+  'env-floor-dorm': 'floors/floor-dorm.png',
+  'env-floor-industry': 'floors/floor-industry.png',
+  'env-floor-commercial': 'floors/floor-commercial.png',
+  'env-floor-vip': 'floors/floor-vip.png',
+  'env-floor-core': 'floors/floor-core.png',
+
+  // 12 real wall fixtures. These replace the drawn rectangles: a valve wheel, a
+  // fusebox with its door ajar, a fire extinguisher - silhouettes carry far
+  // more weight per object than 2px lines do.
+  'env-fixture-vent': 'fixtures/vent.png',
+  'env-fixture-junction': 'fixtures/junction.png',
+  'env-fixture-notice': 'fixtures/notice.png',
+  'env-fixture-valve': 'fixtures/valve.png',
+  'env-fixture-bracket': 'fixtures/bracket.png',
+  'env-fixture-hooks': 'fixtures/hooks.png',
+  'env-fixture-extinguisher': 'fixtures/extinguisher.png',
+  'env-fixture-fusebox': 'fixtures/fusebox.png',
+  'env-fixture-gauge': 'fixtures/gauge.png',
+  'env-fixture-cable': 'fixtures/cable.png',
+  'env-fixture-hazard': 'fixtures/hazard.png',
+  'env-fixture-plate': 'fixtures/plate.png',
+
+  // Six wall stains, 64x64 with alpha, laid on at low opacity. The only art in
+  // the project meant to be seen THROUGH: a water streak or a scorch mark reads
+  // as the wall's history, not as an object hung on it.
+  'env-stain-water': 'stains/stain-water.png',
+  'env-stain-scorch': 'stains/stain-scorch.png',
+  'env-stain-crack': 'stains/stain-crack.png',
+  'env-stain-hole': 'stains/stain-hole.png',
+  'env-stain-scratch': 'stains/stain-scratch.png',
+  'env-stain-hand': 'stains/stain-hand.png',
+
+  // Doors and windows by tier. Before this every floor shared one door and one
+  // window - a single slab drawn 55 times, in a tower whose premise is that the
+  // floors are not the same place.
+  'env-door-slum': 'doors/door-slum.png',
+  'env-door-slum-reinforced': 'doors/door-slum-reinforced.png',
+  'env-door-dorm': 'doors/door-dorm.png',
+  'env-door-dorm-broken': 'doors/door-dorm-broken.png',
+  'env-door-commercial': 'doors/door-commercial.png',
+  'env-window-slum': 'doors/window-slum.png',
+  'env-window-dorm': 'doors/window-dorm.png',
+  'env-window-commercial': 'doors/window-commercial.png',
+  'env-window-commercial-cracked': 'doors/window-commercial-cracked.png',
+
+  // Crates: intact / forced / broken. Three states of the same box, so a looted
+  // container can show what happened to it instead of just vanishing.
+  'env-crate-intact': 'crates/crate-intact.png',
+  'env-crate-forced': 'crates/crate-forced.png',
+  'env-crate-broken': 'crates/crate-broken.png',
 };
 
 // ── per-floor backdrops ────────────────────────────────────────────────────

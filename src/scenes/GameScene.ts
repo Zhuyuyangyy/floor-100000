@@ -114,7 +114,7 @@ import {
   buildPanelWell,
   drawStatBar,
 } from '../render/uiKit';
-import { BUNK_SLEEPER_KEY, ENV_FLOOR_KEY, ENV_WALL_KEY, floorBackdropKey, NIGHT_OVERLAY_KEY } from '../render/artpack';
+import { BUNK_SLEEPER_KEY, floorBackdropKey, NIGHT_OVERLAY_KEY } from '../render/artpack';
 import {
   ATTACK_FRAME_START,
   ATTACK_FRAMES,
@@ -135,7 +135,7 @@ import {
 import { WEAPON_H, WEAPON_W, nextWeaponVisual, weaponSwingAngle, weaponVisual, type WeaponVisualId } from '../render/weapon.ts';
 import { itemIconKey } from '../render/itemIcons';
 import { containerTextureKey } from '../render/furniture';
-import { corridorTint, drawCorridorRoom, drawCrowd } from '../render/corridors';
+import { corridorTint, drawCorridorRoom, drawCrowd, floorKeyFor, placeDoor, placeWindow, wallKeyFor } from '../render/corridors';
 import {
   ACTOR_DEPTH,
   DUST_DEPTH,
@@ -2016,10 +2016,13 @@ export class GameScene extends Phaser.Scene {
     if (backdrop) {
       this.add.image(0, 0, backdropKey).setOrigin(0, 0).setDepth(-10);
     } else {
-      // Fallback: the shared wall+floor pair. Unchanged behaviour for any floor
-      // without a backdrop, which is what keeps a stripped build bootable.
-      const wall = this.add.image(0, 8, ENV_WALL_KEY).setOrigin(0, 0);
-      const floor = this.add.image(0, wallH, ENV_FLOOR_KEY).setOrigin(0, 0);
+      // Fallback: the wall+floor pair. Not the SHARED pair any more - the pack
+      // ships three variants per tier, so the dormitory gets its own wall and
+      // floor band instead of the one grey-blue surface every floor used to
+      // wear. wallKeyFor/floorKeyFor fall back to the shared art themselves if
+      // a tier is not mapped, so a stripped build still boots.
+      const wall = this.add.image(0, 8, wallKeyFor(STARTING_FLOOR)).setOrigin(0, 0);
+      const floor = this.add.image(0, wallH, floorKeyFor(STARTING_FLOOR)).setOrigin(0, 0);
       this.floorObjects.push(wall, floor);
     }
 
@@ -2048,7 +2051,7 @@ export class GameScene extends Phaser.Scene {
       const shaft = addGlow(this, cx - 8, 168, 52, 0.34, LIGHT_DEPTH);
       shaft.setScale(0.42, 1.55);
       this.floorObjects.push(shaft);
-      this.floorObjects.push(this.add.image(cx - 8, 116, 'tile_window').setOrigin(0.5));
+      this.floorObjects.push(placeWindow(this, cx - 8, 116, STARTING_FLOOR));
     }
 
     // Wall lamps between the windows, each with its own small pool of light —
@@ -2081,7 +2084,7 @@ export class GameScene extends Phaser.Scene {
 
     // Doors on the room boundaries, standing on the floor line.
     for (let i = 1; i < ROOM_COUNT; i++) {
-      this.floorObjects.push(this.add.image(i * ROOM_WIDTH, wallH, 'tile_door').setOrigin(0.5, 1));
+      this.floorObjects.push(placeDoor(this, i * ROOM_WIDTH, wallH, STARTING_FLOOR));
     }
 
     this.floorObjects.push(g);
@@ -2164,8 +2167,8 @@ export class GameScene extends Phaser.Scene {
     if (backdrop) {
       this.floorObjects.push(this.add.image(0, 0, backdropKey).setOrigin(0, 0).setDepth(-10));
     } else {
-      const wall = this.add.image(0, 8, ENV_WALL_KEY).setOrigin(0, 0);
-      const floorBand = this.add.image(0, wallH, ENV_FLOOR_KEY).setOrigin(0, 0);
+      const wall = this.add.image(0, 8, wallKeyFor(floor)).setOrigin(0, 0);
+      const floorBand = this.add.image(0, wallH, floorKeyFor(floor)).setOrigin(0, 0);
       this.floorObjects.push(wall, floorBand);
     }
 
@@ -2358,8 +2361,8 @@ export class GameScene extends Phaser.Scene {
     if (backdrop) {
       add(this.add.image(0, 0, backdropKey).setOrigin(0, 0));
     } else {
-      add(this.add.image(0, 8, ENV_WALL_KEY).setOrigin(0, 0));
-      add(this.add.image(0, wallH, ENV_FLOOR_KEY).setOrigin(0, 0));
+      add(this.add.image(0, 8, wallKeyFor(floor)).setOrigin(0, 0));
+      add(this.add.image(0, wallH, floorKeyFor(floor)).setOrigin(0, 0));
       if (tint) add(this.add.rectangle(FLOOR_WIDTH / 2, 8 + (wallH - 8) / 2, FLOOR_WIDTH, wallH - 8, tint.color, tint.alpha));
       const ceilingSeam = this.add.graphics();
       ceilingSeam.fillStyle(0x0b0f12, 1);
@@ -2422,7 +2425,7 @@ export class GameScene extends Phaser.Scene {
     // windows — the player should be able to look back down at their own room.
     if (floor === STARTING_FLOOR) {
       for (let r = 0; r < ROOM_COUNT; r++) {
-        props.push(this.add.image(r * ROOM_WIDTH + ROOM_WIDTH / 2 - 8, 116, 'tile_window').setOrigin(0.5));
+        props.push(placeWindow(this, r * ROOM_WIDTH + ROOM_WIDTH / 2 - 8, 116, floor));
       }
       props.push(this.add.image(BED_X, wallH + 4, 'furn_bed').setOrigin(0.5, 1));
       props.push(this.add.image(CRAFT_X, wallH + 4, 'furn_workbench').setOrigin(0.5, 1));

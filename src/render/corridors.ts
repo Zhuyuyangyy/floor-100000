@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { ROOM_WIDTH } from '../core/constants';
-import { SIT_A_KEY, SIT_B_KEY, SLEEP_A_KEY, SLEEP_B_KEY } from './artpack';
+import { ENV_FILES, ENV_FLOOR_KEY, ENV_WALL_KEY, SIT_A_KEY, SIT_B_KEY, SLEEP_A_KEY, SLEEP_B_KEY, TILE_DOOR_KEY, TILE_WINDOW_KEY } from './artpack';
 
 // Per-floor corridor art (docs/05_ART_GUIDE.md §3).
 //
@@ -102,7 +102,7 @@ function drawWorkerDorms(ctx: CorridorContext): void {
   const { g, roomX, floorY, room } = ctx;
   const doorX = roomX + 52;
 
-  ctx.objects.push(ctx.scene.add.image(doorX, floorY, 'tile_door').setOrigin(0.5, 1));
+  ctx.objects.push(placeDoor(ctx.scene, doorX, floorY, ctx.floor));
   // Number plate above the door. Its offset is the door's height plus a gap, not a
   // fixed 36 — the door used to be 16px and the plate sat well clear of it, but at
   // 56px a fixed 36 puts the plate printed across the door.
@@ -483,4 +483,118 @@ export function drawCrowd(
 /** The wall tint for a floor, or null when the floor draws its own base. */
 export function corridorTint(floor: number): { color: number; alpha: number } | null {
   return CORRIDOR_TINT[floor] ?? null;
+}
+
+// ── per-floor art selection ────────────────────────────────────────────────
+//
+// The tower has six tiers and the art pack ships three variants of each: a
+// normal, a worn one, and one with an accident on it. The variant is picked by
+// `floor % 3`, so two neighbouring floors never share a wall - 18 files buy
+// "every floor looks different" without needing 55.
+//
+// Tiers: slum 1-10, dorm 100-110, industry 1000-1010, commercial 10000-10010,
+// vip 50000-50010, core 100000. Only floors 1-5 are playable today, so the
+// higher tiers resolve through FLOOR_AMBIENCE's tier table and borrow the slum
+// art until their own floors open.
+//
+// The fallback matters: a texture key BootScene never loaded renders as
+// Phaser's green __MISSING box, which is far worse than borrowing an older
+// wall. Every lookup therefore checks ENV_FILES first.
+const TIER_SLUG: Record<number, string> = {
+  1: 'slum',
+  2: 'dorm',
+  3: 'industry',
+  4: 'commercial',
+  5: 'vip',
+  6: 'core',
+};
+const WALL_VARIANTS = ['a', 'b', 'c'] as const;
+
+/**
+ * Which tier a floor belongs to, from its number alone.
+ *
+ * Mirrors the ranges in docs/05_ART_GUIDE.md. Floors 1-10 are the slum, 100-110
+ * the worker dorms, and so on; anything in between belongs to the tier below
+ * it, which is what the tower's class gradient actually looks like.
+ */
+function tierFor(floor: number): number {
+  const f = Math.abs(Math.trunc(floor));
+  if (f >= 100000) return 6;
+  if (f >= 50000) return 5;
+  if (f >= 10000) return 4;
+  if (f >= 1000) return 3;
+  if (f >= 100) return 2;
+  return 1;
+}
+
+function tierSlugFor(floor: number): string {
+  return TIER_SLUG[tierFor(floor)] ?? 'slum';
+}
+
+/** Which wall a floor stands in front of, with the shared wall as fallback. */
+export function wallKeyFor(floor: number): string {
+  const slug = tierSlugFor(floor);
+  const variant = WALL_VARIANTS[Math.abs(Math.trunc(floor)) % WALL_VARIANTS.length];
+  const key = `env-wall-${slug}-${variant}`;
+  return ENV_FILES[key] ? key : ENV_WALL_KEY;
+}
+
+/** The floor band for a tier. Same fallback rule as the wall. */
+export function floorKeyFor(floor: number): string {
+  const key = `env-floor-${tierSlugFor(floor)}`;
+  return ENV_FILES[key] ? key : ENV_FLOOR_KEY;
+}
+
+// ── doors and windows ──────────────────────────────────────────────────────
+// The pack ships one door per tier plus broken/cracked variants. The old
+// tile-door was 44x104 with 91px of opaque art, so the new 64x96 doors are
+// drawn 91px tall: same footprint, same floor line, no relayout of whatever
+// sits above them.
+const DOOR_HEIGHT = 91;
+const WINDOW_HEIGHT = 54;
+
+export function doorKeyFor(floor: number): string {
+  const tier = tierFor(floor);
+  let key: string;
+  if (tier === 1) {
+    // Floor 1 is the room whose door the player can reinforce at the bench, so
+    // it is the one door in the tower that is visibly reinforced.
+    key = floor === 1 ? 'env-door-slum-reinforced' : 'env-door-slum';
+  } else if (tier === 2) {
+    // One dorm door in five has been kicked in - the same 1-in-5 the loot
+    // tables use for a raided room.
+    key = floor % 5 === 0 ? 'env-door-dorm-broken' : 'env-door-dorm';
+  } else {
+    key = 'env-door-commercial';
+  }
+  return ENV_FILES[key] ? key : TILE_DOOR_KEY;
+}
+
+export function windowKeyFor(floor: number): string {
+  const tier = tierFor(floor);
+  let key: string;
+  if (tier === 1) key = 'env-window-slum';
+  else if (tier === 2 || tier === 3) key = 'env-window-dorm';
+  else key = 'env-window-commercial';
+  return ENV_FILES[key] ? key : TILE_WINDOW_KEY;
+}
+
+/** Place a door standing on `floorY`. Sizes to the old door's opaque height. */
+export function placeDoor(scene: Phaser.Scene, x: number, floorY: number, floor: number): Phaser.GameObjects.Image {
+  const key = doorKeyFor(floor);
+  const img = scene.add.image(x, floorY, key).setOrigin(0.5, 1);
+  const src = scene.textures.get(key).getSourceImage() as { width: number; height: number };
+  const scale = DOOR_HEIGHT / src.height;
+  img.setDisplaySize(Math.round(src.width * scale), DOOR_HEIGHT);
+  return img;
+}
+
+/** Place a window centred on `y`. Sizes to the old window's opaque height. */
+export function placeWindow(scene: Phaser.Scene, x: number, y: number, floor: number): Phaser.GameObjects.Image {
+  const key = windowKeyFor(floor);
+  const img = scene.add.image(x, y, key).setOrigin(0.5);
+  const src = scene.textures.get(key).getSourceImage() as { width: number; height: number };
+  const scale = WINDOW_HEIGHT / src.height;
+  img.setDisplaySize(Math.round(src.width * scale), WINDOW_HEIGHT);
+  return img;
 }

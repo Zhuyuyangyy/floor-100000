@@ -66,6 +66,10 @@ const DYNAMIC_KEYS = [
   'npc_xiaozhou',
   'tile_stairs_up',
   'tile_stairs_down',
+  // Doors and windows: chosen per tier by doorKeyFor() / windowKeyFor(), so
+  // neither the door the room is drawn with nor the window above it appears as
+  // a literal in the source any more.
+  ...Object.keys(ENV_FILES).filter((k) => /^env-(door|window)-/.test(k)),
   // The crowbar is created with WEAPON_KEY, so its name is not a literal inside
   // an add.image call and the scan below cannot see it.
   WEAPON_KEY,
@@ -107,13 +111,17 @@ describe('every texture key the source asks for exists', () => {
   });
 
   it('finds the keys the game actually references', () => {
-    // Same guard for the scan. These two are literal `add.image(...)` keys, so
-    // they are exactly what the scan is supposed to see — the old guard also
-    // asserted 'clean_water', which stopped being a literal when the inventory
-    // rewrite moved item icons behind itemIconKey().
-    expect(asked.size).toBeGreaterThan(10);
+    // Same guard for the scan: if the regex ever stopped matching, every
+    // assertion below would pass for the wrong reason.
+    //
+    // The floor dropped from 12 to 10 on 2026-12-02, and that is the honest
+    // number, not a regression: `tile_window` and `tile_door` used to be
+    // literals in add.image() calls, and both became placeWindow() / placeDoor()
+    // lookups so a floor can pick its tier's art. They are enumerated in
+    // DYNAMIC_KEYS now for the same reason the stair tiles are.
+    expect(asked.size).toBeGreaterThan(7);
     expect(asked.has('furn_crate_wood')).toBe(true);
-    expect(asked.has('tile_window')).toBe(true);
+    expect(asked.has('furn_workbench')).toBe(true);
   });
 
   it('has no unknown key', () => {
